@@ -85,39 +85,65 @@ def probe_duration_sec(audio_path: Path) -> float:
 
 def fetch_spotify_metadata(url: str) -> tuple[str, str, str | None]:
     """Extract (artist, title, thumbnail_url) from a Spotify track page without API keys."""
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
-            "Accept-Language": "en-US,en;q=0.9",
-        },
-    )
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        page_html = resp.read().decode("utf-8", errors="replace")
-
     artist = ""
     title = ""
     thumb = None
 
-    og_title = re.search(r'<meta[^>]+property="og:title"[^>]+content="([^"]+)"', page_html)
-    og_desc = re.search(r'<meta[^>]+property="og:description"[^>]+content="([^"]+)"', page_html)
-    html_title = re.search(r"<title>([^<]+)</title>", page_html)
+    m_id = re.search(r"open\.spotify\.com/(?:intl-[a-z-]+/)?track/([A-Za-z0-9]+)", url)
+    if m_id:
+        track_id = m_id.group(1)
+        try:
+            embed_url = f"https://open.spotify.com/embed/track/{track_id}"
+            req_e = urllib.request.Request(
+                embed_url,
+                headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36"},
+            )
+            with urllib.request.urlopen(req_e, timeout=15) as r_e:
+                e_html = r_e.read().decode("utf-8", errors="replace")
+            m_nd = re.search(r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>', e_html, re.S)
+            if m_nd:
+                nd = json.loads(m_nd.group(1))
+                entity = nd.get("props", {}).get("pageProps", {}).get("state", {}).get("data", {}).get("entity", {})
+                title = (entity.get("name") or entity.get("title") or "").strip()
+                artists_list = entity.get("artists") or []
+                if artists_list:
+                    artist = ", ".join(a.get("name", "").strip() for a in artists_list if a.get("name"))
+                elif entity.get("subtitle"):
+                    artist = entity["subtitle"].strip()
+        except Exception:
+            pass
 
-    if og_title:
-        title = html.unescape(og_title.group(1)).strip()
-    if og_desc:
-        desc_text = html.unescape(og_desc.group(1))
-        # Typically "Artist · Album · Song · Year"
-        parts = [p.strip() for p in desc_text.split("·") if p.strip()]
-        if parts:
-            artist = parts[0]
-    if (not artist or not title) and html_title:
-        t_txt = html.unescape(html_title.group(1))
-        # "Fix You - song and lyrics by Coldplay | Spotify"
-        m = re.match(r"^(.*?)\s*-\s*song(?:\s+and\s+lyrics)?\s+by\s+(.*?)\s*\|\s*Spotify", t_txt, re.I)
-        if m:
-            title = title or m.group(1).strip()
-            artist = artist or m.group(2).strip()
+    if not artist or not title:
+        try:
+            req = urllib.request.Request(
+                url,
+                headers={
+                    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
+                    "Accept-Language": "en-US,en;q=0.9",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                page_html = resp.read().decode("utf-8", errors="replace")
+
+            og_title = re.search(r'<meta[^>]+property="og:title"[^>]+content="([^"]+)"', page_html)
+            og_desc = re.search(r'<meta[^>]+property="og:description"[^>]+content="([^"]+)"', page_html)
+            html_title = re.search(r"<title>([^<]+)</title>", page_html)
+
+            if og_title and not title:
+                title = html.unescape(og_title.group(1)).strip()
+            if og_desc and not artist:
+                desc_text = html.unescape(og_desc.group(1))
+                parts = [p.strip() for p in desc_text.split("·") if p.strip()]
+                if parts:
+                    artist = parts[0]
+            if (not artist or not title) and html_title:
+                t_txt = html.unescape(html_title.group(1))
+                m = re.match(r"^(.*?)\s*-\s*song(?:\s+and\s+lyrics)?\s+by\s+(.*?)\s*\|\s*Spotify", t_txt, re.I)
+                if m:
+                    title = title or m.group(1).strip()
+                    artist = artist or m.group(2).strip()
+        except Exception:
+            pass
 
     try:
         oembed_url = "https://open.spotify.com/oembed?url=" + urllib.parse.quote(url, safe="")
@@ -250,26 +276,57 @@ def resolve_audio_input(
     }
 
 
+def create_mdx_separator(
+    output_dir: Path,
+    model_filename: str = DEFAULT_MODEL,
+    model_dir: str = "/tmp/audio-separator-models",
+    mdx_overlap: float = 0.15,
+):
+    from audio_separator.separator import Separator
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    Path(model_dir).mkdir(parents=True, exist_ok=True)
+    separator = Separator(
+        output_dir=str(output_dir),
+        output_format="WAV",
+        model_file_dir=model_dir,
+        normalization_threshold=0.9,
+        mdx_params={
+            "hop_length": 1024,
+            "segment_size": 256,
+            "overlap": float(mdx_overlap),
+            "batch_size": 1,
+            "enable_denoise": False,
+        },
+    )
+    separator.load_model(model_filename=model_filename)
+    return separator
+
+
 def separate_stems(
     input_wav: Path,
     work_dir: Path,
     model_filename: str = DEFAULT_MODEL,
     model_dir: str = "/tmp/audio-separator-models",
+    mdx_overlap: float = 0.15,
+    separator: Any | None = None,
 ) -> tuple[Path, Path]:
     """Run audio-separator MDX-Net on input_wav and return (instrumental_wav, vocals_wav)."""
-    from audio_separator.separator import Separator
-
     sep_dir = work_dir / "stems"
     sep_dir.mkdir(parents=True, exist_ok=True)
-    Path(model_dir).mkdir(parents=True, exist_ok=True)
 
-    separator = Separator(
-        output_dir=str(sep_dir),
-        output_format="WAV",
-        model_file_dir=model_dir,
-        normalization_threshold=0.9,
-    )
-    separator.load_model(model_filename=model_filename)
+    if separator is None:
+        separator = create_mdx_separator(
+            output_dir=sep_dir,
+            model_filename=model_filename,
+            model_dir=model_dir,
+            mdx_overlap=mdx_overlap,
+        )
+    else:
+        separator.output_dir = str(sep_dir)
+        if getattr(separator, "model_instance", None) is not None:
+            separator.model_instance.output_dir = str(sep_dir)
+
     output_files = separator.separate(str(input_wav))
 
     resolved = [Path(p) if Path(p).is_absolute() else sep_dir / p for p in output_files]
@@ -595,33 +652,42 @@ def cmd_init_demo(args: argparse.Namespace) -> None:
     print(f"Initialized demo track & vault metadata in {repo_dir / 'data'}")
 
 
-def cmd_add(args: argparse.Namespace) -> None:
-    repo_dir = Path(args.repo).resolve()
-    key, cfg = load_encryption_key_from_config(args.config)
-    enc_cfg = cfg["encryption"]
-    write_vault_json(
-        repo_dir / "data" / "vault.json",
-        enc_cfg["salt_hex"],
-        int(enc_cfg.get("iterations", DEFAULT_ITERATIONS)),
-    )
-
-    model_filename = args.model or (KARAOKE_MODEL if args.karaoke else cfg.get("mdx_model", DEFAULT_MODEL))
+def process_single_track(
+    repo_dir: Path,
+    key: bytes,
+    cfg: dict[str, Any],
+    source: str,
+    artist_override: str | None = None,
+    title_override: str | None = None,
+    lyrics_pdf: str | None = None,
+    chords_pdf: str | None = None,
+    model_filename: str = DEFAULT_MODEL,
+    mdx_overlap: float = 0.15,
+    skip_drive: bool = False,
+    separator: Any | None = None,
+) -> dict[str, Any]:
     drive_folder_id = cfg["gdrive_backing_tracks_folder_id"]
 
     with tempfile.TemporaryDirectory(prefix="bop_add_") as tmp:
         work_dir = Path(tmp)
         resolved = resolve_audio_input(
-            args.source,
+            source,
             work_dir,
-            artist_override=args.artist,
-            title_override=args.title,
+            artist_override=artist_override,
+            title_override=title_override,
         )
         artist = resolved["artist"]
         title = resolved["title"]
         wav_path = resolved["wav_path"]
         duration_sec = probe_duration_sec(wav_path)
 
-        inst_wav, voc_wav = separate_stems(wav_path, work_dir, model_filename=model_filename)
+        inst_wav, voc_wav = separate_stems(
+            wav_path,
+            work_dir,
+            model_filename=model_filename,
+            mdx_overlap=mdx_overlap,
+            separator=separator,
+        )
 
         base_display = sanitize_filename(f"{artist} - {title}" if artist != "Onbekende artiest" else title)
         track_id = slugify(base_display)
@@ -645,7 +711,7 @@ def cmd_add(args: argparse.Namespace) -> None:
 
         drive_backing_id = None
         drive_vocals_id = None
-        if not args.skip_drive:
+        if not skip_drive:
             drive_backing_id = gdrive_upsert_file(backing_mp3, drive_folder_id)
             drive_vocals_id = gdrive_upsert_file(vocals_mp3, drive_folder_id)
 
@@ -666,8 +732,8 @@ def cmd_add(args: argparse.Namespace) -> None:
         hash_parts = [inst_raw, voc_raw]
         lyrics_rel = None
         lyrics_name = None
-        if args.lyrics_pdf:
-            lp = Path(args.lyrics_pdf)
+        if lyrics_pdf:
+            lp = Path(lyrics_pdf)
             l_bytes = lp.read_bytes()
             hash_parts.append(l_bytes)
             l_enc = repo_dir / "data" / "pdfs" / f"{track_id}_lyrics.enc"
@@ -678,8 +744,8 @@ def cmd_add(args: argparse.Namespace) -> None:
 
         chords_rel = None
         chords_name = None
-        if args.chords_pdf:
-            cp = Path(args.chords_pdf)
+        if chords_pdf:
+            cp = Path(chords_pdf)
             c_bytes = cp.read_bytes()
             hash_parts.append(c_bytes)
             c_enc = repo_dir / "data" / "pdfs" / f"{track_id}_chords.enc"
@@ -718,14 +784,107 @@ def cmd_add(args: argparse.Namespace) -> None:
         tracks.append(record)
         playlist["tracks"] = tracks
         save_playlist(repo_dir, key, playlist)
+        return record
+
+
+def cmd_add(args: argparse.Namespace) -> None:
+    repo_dir = Path(args.repo).resolve()
+    key, cfg = load_encryption_key_from_config(args.config)
+    enc_cfg = cfg["encryption"]
+    write_vault_json(
+        repo_dir / "data" / "vault.json",
+        enc_cfg["salt_hex"],
+        int(enc_cfg.get("iterations", DEFAULT_ITERATIONS)),
+    )
+
+    model_filename = args.model or (KARAOKE_MODEL if args.karaoke else cfg.get("mdx_model", DEFAULT_MODEL))
+    record = process_single_track(
+        repo_dir=repo_dir,
+        key=key,
+        cfg=cfg,
+        source=args.source,
+        artist_override=args.artist,
+        title_override=args.title,
+        lyrics_pdf=args.lyrics_pdf,
+        chords_pdf=args.chords_pdf,
+        model_filename=model_filename,
+        mdx_overlap=args.mdx_overlap,
+        skip_drive=args.skip_drive,
+    )
 
     if args.push:
         safety_check_git(repo_dir)
         run_cmd(["git", "add", "data/"], cwd=repo_dir)
-        run_cmd(["git", "commit", "-m", f"Add track: {artist} - {title}"], cwd=repo_dir)
+        run_cmd(["git", "commit", "-m", f"Add track: {record['artist']} - {record['title']}"], cwd=repo_dir)
         run_cmd(["git", "push", "origin", "main"], cwd=repo_dir)
 
     print(json.dumps(record, indent=2, ensure_ascii=False))
+
+
+def cmd_batch(args: argparse.Namespace) -> None:
+    import time as _time
+
+    repo_dir = Path(args.repo).resolve()
+    key, cfg = load_encryption_key_from_config(args.config)
+    enc_cfg = cfg["encryption"]
+    write_vault_json(
+        repo_dir / "data" / "vault.json",
+        enc_cfg["salt_hex"],
+        int(enc_cfg.get("iterations", DEFAULT_ITERATIONS)),
+    )
+
+    manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
+    model_filename = args.model or (KARAOKE_MODEL if args.karaoke else cfg.get("mdx_model", DEFAULT_MODEL))
+
+    with tempfile.TemporaryDirectory(prefix="bop_batch_model_") as dummy_dir:
+        separator = create_mdx_separator(
+            output_dir=Path(dummy_dir),
+            model_filename=model_filename,
+            mdx_overlap=args.mdx_overlap,
+        )
+
+        total = len(manifest)
+        for idx, item in enumerate(manifest, 1):
+            artist = (item.get("artist") or "").strip()
+            title = (item.get("title") or "").strip()
+            base_display = sanitize_filename(f"{artist} - {title}" if artist else title)
+            track_id = slugify(base_display)
+
+            if args.skip_existing:
+                pl = load_playlist(repo_dir, key)
+                existing = next((t for t in pl.get("tracks", []) if t.get("id") == track_id and not t.get("isDemo")), None)
+                if existing:
+                    print(f"[{idx}/{total}] Skip existing: {artist} - {title}", flush=True)
+                    continue
+
+            t0 = _time.time()
+            print(f"[{idx}/{total}] Start: {artist} - {title}", flush=True)
+            rec = process_single_track(
+                repo_dir=repo_dir,
+                key=key,
+                cfg=cfg,
+                source=item["source"],
+                artist_override=artist or None,
+                title_override=title or None,
+                lyrics_pdf=item.get("lyrics_pdf"),
+                chords_pdf=item.get("chords_pdf"),
+                model_filename=model_filename,
+                mdx_overlap=args.mdx_overlap,
+                skip_drive=args.skip_drive,
+                separator=separator,
+            )
+            dt_sec = _time.time() - t0
+            print(
+                f"[{idx}/{total}] Done: {rec['artist']} - {rec['title']} ({dt_sec:.1f}s) "
+                f"drive=({rec['driveBackingId']}, {rec['driveVocalsId']})",
+                flush=True,
+            )
+
+    if args.push:
+        safety_check_git(repo_dir)
+        run_cmd(["git", "add", "data/"], cwd=repo_dir)
+        run_cmd(["git", "commit", "-m", f"Batch add {total} track(s)"], cwd=repo_dir)
+        run_cmd(["git", "push", "origin", "main"], cwd=repo_dir)
 
 
 def cmd_list(args: argparse.Namespace) -> None:
@@ -790,9 +949,21 @@ def main() -> None:
     p_add.add_argument("--lyrics-pdf", default=None)
     p_add.add_argument("--chords-pdf", default=None)
     p_add.add_argument("--model", default=None)
+    p_add.add_argument("--mdx-overlap", type=float, default=0.15)
     p_add.add_argument("--karaoke", action="store_true", help="Use UVR_MDXNET_KARA_2.onnx (keeps backing vocals)")
     p_add.add_argument("--skip-drive", action="store_true")
     p_add.add_argument("--push", action="store_true")
+
+    p_batch = sub.add_parser("batch", help="Batch-process a JSON manifest reusing one loaded ONNX Separator")
+    p_batch.add_argument("--repo", required=True)
+    p_batch.add_argument("--config", required=True)
+    p_batch.add_argument("--manifest", required=True, help="JSON array of {source, artist, title, lyrics_pdf, chords_pdf}")
+    p_batch.add_argument("--model", default=None)
+    p_batch.add_argument("--mdx-overlap", type=float, default=0.1)
+    p_batch.add_argument("--karaoke", action="store_true")
+    p_batch.add_argument("--skip-existing", action="store_true")
+    p_batch.add_argument("--skip-drive", action="store_true")
+    p_batch.add_argument("--push", action="store_true")
 
     p_list = sub.add_parser("list", help="Decrypt and print current playlist")
     p_list.add_argument("--repo", required=True)
@@ -816,6 +987,8 @@ def main() -> None:
         cmd_init_demo(args)
     elif args.cmd == "add":
         cmd_add(args)
+    elif args.cmd == "batch":
+        cmd_batch(args)
     elif args.cmd == "list":
         cmd_list(args)
     elif args.cmd == "remove":
