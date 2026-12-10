@@ -1,4 +1,4 @@
-const CACHE_NAME = "band-oefenplayer-shell-v3";
+const CACHE_NAME = "band-oefenplayer-shell-v4";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -36,9 +36,12 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
+  // Never serve cached /preview/ assets from the root PWA service worker.
+  if (url.pathname.includes("/preview/")) return;
+
   // Encrypted media and PDFs are handled explicitly via IndexedDB in offline-store.js,
   // with network fallback when online.
-  if (url.pathname.includes("/data/tracks/") || url.pathname.includes("/data/pdfs/")) {
+  if (url.pathname.includes("/data/tracks/") || url.pathname.includes("/data/pdfs/") || url.pathname.includes("/data/covers/")) {
     event.respondWith(
       caches.match(req).then((hit) => hit || fetch(req))
     );
@@ -61,19 +64,16 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Stale-while-revalidate for app shell assets
+  // Network-first for app shell assets so HTML, CSS, and JS always match when online
   event.respondWith(
-    caches.match(req).then((cached) => {
-      const net = fetch(req)
-        .then((res) => {
-          if (res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
-          }
-          return res;
-        })
-        .catch(() => cached);
-      return cached || net;
-    })
+    fetch(req)
+      .then((res) => {
+        if (res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+        }
+        return res;
+      })
+      .catch(() => caches.match(req))
   );
 });

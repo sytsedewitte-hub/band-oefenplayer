@@ -1210,13 +1210,15 @@ button:disabled {
   font-size: 0.8125rem;
   font-weight: 600;
   white-space: nowrap;
-  transition: background 0.12s, color 0.12s, transform 0.08s;
+  transition: background 0.08s, color 0.08s, transform 0.08s;
 }
 
-.chip-btn:hover:not(:disabled),
-.preset-btn:hover,
-.tempo-btn:hover {
-  background: var(--sp-highlight);
+@media (hover: hover) {
+  .chip-btn:hover:not(:disabled):not(.is-active):not([aria-pressed="true"]),
+  .preset-btn:hover:not(.is-active),
+  .tempo-btn:hover:not(.is-active) {
+    background: var(--sp-highlight);
+  }
 }
 
 .chip-btn.is-active,
@@ -2093,18 +2095,60 @@ button:disabled {
   }
 
   .np-cover .cover {
-    max-height: 200px;
-    max-width: 200px;
+    max-height: 128px;
+    max-width: 128px;
     margin: 0 auto;
+    font-size: 2.2rem;
   }
 
   .np-card {
     align-items: center;
     text-align: center;
+    gap: 8px;
+    margin-bottom: 0;
   }
 
   .np-title {
-    font-size: 1.25rem;
+    font-size: 1.125rem;
+  }
+
+  .mixer-header {
+    padding: 10px 14px 4px;
+  }
+
+  .mixer-scroll {
+    padding: 4px 12px 14px;
+    gap: 10px;
+  }
+
+  .mixer-card {
+    padding: 12px 14px 14px;
+    gap: 10px;
+  }
+
+  .mixer-card .sp-slider {
+    height: 32px;
+  }
+
+  .mixer-card .sp-slider::-webkit-slider-thumb {
+    width: 22px;
+    height: 22px;
+    margin-top: -8px;
+  }
+
+  .mixer-card .sp-slider::-moz-range-thumb {
+    width: 22px;
+    height: 22px;
+  }
+
+  .player-play-btn.large {
+    width: 48px;
+    height: 48px;
+  }
+
+  .player-play-btn.large .ic {
+    width: 22px;
+    height: 22px;
   }
 
   /* Compact mini-player */
@@ -2124,7 +2168,9 @@ button:disabled {
 
   .player-left {
     grid-area: left;
+    gap: 8px;
     padding-left: 0;
+    overflow: hidden;
   }
 
   .pb-cover .cover {

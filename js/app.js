@@ -883,14 +883,18 @@ async function stepTrack(delta) {
 /* ==================== Mixer UI ==================== */
 function updateVocalUi(pct) {
   const val = Math.round(pct);
-  els.vocalGuideSlider.value = String(val);
-  els.pbVocalSlider.value = String(val);
-  paintSlider(els.vocalGuideSlider);
-  paintSlider(els.pbVocalSlider);
-  els.vocalPctReadout.textContent = `${val}%`;
-  els.pbVocalToggleBtn.setAttribute("aria-pressed", String(val > 0));
-  els.pbVocalToggleLabel.textContent = `${val}%`;
-  els.pbVocalIconBtn.setAttribute("aria-pressed", String(val > 0));
+  if (els.vocalGuideSlider) {
+    els.vocalGuideSlider.value = String(val);
+    paintSlider(els.vocalGuideSlider);
+  }
+  if (els.pbVocalSlider) {
+    els.pbVocalSlider.value = String(val);
+    paintSlider(els.pbVocalSlider);
+  }
+  if (els.vocalPctReadout) els.vocalPctReadout.textContent = `${val}%`;
+  if (els.pbVocalToggleBtn) els.pbVocalToggleBtn.setAttribute("aria-pressed", String(val > 0));
+  if (els.pbVocalToggleLabel) els.pbVocalToggleLabel.textContent = `${val}%`;
+  if (els.pbVocalIconBtn) els.pbVocalIconBtn.setAttribute("aria-pressed", String(val > 0));
   for (const btn of els.presetBtns) {
     btn.classList.toggle("is-active", Number(btn.dataset.vocal) === val);
   }
@@ -1314,15 +1318,18 @@ for (const btn of els.tempoBtns) {
   });
 }
 
-els.pbVocalToggleBtn.addEventListener("click", toggleVocalZeroHundred);
-els.pbVocalIconBtn.addEventListener("click", toggleVocalZeroHundred);
+els.pbVocalToggleBtn?.addEventListener("click", toggleVocalZeroHundred);
+els.pbVocalIconBtn?.addEventListener("click", toggleVocalZeroHundred);
 
 for (const slider of [els.vocalGuideSlider, els.pbVocalSlider]) {
-  slider.addEventListener("input", (e) => {
-    const pct = Number(e.target.value);
-    engine.setVocalGain(pct);
-    updateVocalUi(pct);
-  });
+  if (!slider) continue;
+  for (const evt of ["input", "change"]) {
+    slider.addEventListener(evt, (e) => {
+      const pct = Number(e.target.value);
+      engine.setVocalGain(pct);
+      updateVocalUi(pct);
+    });
+  }
 }
 
 for (const btn of els.presetBtns) {
@@ -1333,11 +1340,15 @@ for (const btn of els.presetBtns) {
   });
 }
 
-els.backingSlider.addEventListener("input", (e) => {
-  const pct = Number(e.target.value);
-  engine.setInstGain(pct);
-  updateBackingUi(pct);
-});
+if (els.backingSlider) {
+  for (const evt of ["input", "change"]) {
+    els.backingSlider.addEventListener(evt, (e) => {
+      const pct = Number(e.target.value);
+      engine.setInstGain(pct);
+      updateBackingUi(pct);
+    });
+  }
+}
 
 window.addEventListener("keydown", (e) => {
   if (els.appShell.hidden) return;
