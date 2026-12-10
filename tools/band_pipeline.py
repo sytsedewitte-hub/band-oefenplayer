@@ -168,6 +168,129 @@ def parse_artist_title_from_text(text: str) -> tuple[str, str]:
     return "", clean.strip()
 
 
+def _normalize_search_text(text: str) -> str:
+    import unicodedata
+    s = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode("ascii")
+    s = re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
+    return s
+
+
+def _download_image_bytes(url: str) -> bytes | None:
+    if not url:
+        return None
+    try:
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36"},
+        )
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            data = resp.read()
+        if len(data) >= 800 and (
+            data.startswith(b"\xff\xd8")
+            or data.startswith(b"\x89PNG")
+            or (data[:4] == b"RIFF" and data[8:12] == b"WEBP")
+        ):
+            return data
+    except Exception:
+        pass
+    return None
+
+
+def fetch_album_cover(artist: str, title: str, spotify_thumb_url: str | None = None) -> bytes | None:
+    """Automatically find and download square album artwork for a song (Spotify -> iTunes -> Deezer)."""
+    if spotify_thumb_url:
+        raw = _download_image_bytes(spotify_thumb_url)
+        if raw:
+            return raw
+
+    clean_artist = _normalize_search_text(artist)
+    clean_title = _normalize_search_text(re.sub(r"\s*\([^)]*\)", "", title or ""))
+    raw_title_norm = _normalize_search_text(title)
+    if not clean_title:
+        return None
+
+    bad_markers = ("karaoke", "tribute", "made famous", "ringtone", "cover version", "backing track")
+    live_markers = ("live", "paradiso", "unplugged", "acoustic")
+    query = f"{artist} {title}".strip() if artist and artist != "Onbekende artiest" else title
+
+    # 1. iTunes Search API (300x300 JPEG)
+    try:
+        it_url = "https://itunes.apple.com/search?term=" + urllib.parse.quote(query) + "&entity=song&limit=10"
+        req = urllib.request.Request(it_url, headers={"User-Agent": "BandOefenplayer/1.0"})
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            results = json.loads(resp.read().decode("utf-8", errors="replace")).get("results", [])
+
+        best_score = -999
+        best_art = None
+        artist_words = [w for w in clean_artist.split() if len(w) >= 2]
+        title_words = [w for w in clean_title.split() if len(w) >= 2]
+
+        for item in results:
+            art_url = (item.get("artworkUrl100") or "").replace("100x100bb", "300x300bb")
+            if not art_url:
+                continue
+            r_artist = _normalize_search_text(item.get("artistName") or "")
+            r_title = _normalize_search_text(item.get("trackName") or "")
+            r_album = _normalize_search_text(item.get("collectionName") or "")
+
+            score = 0
+            if clean_artist and clean_artist == r_artist:
+                score += 20
+            elif artist_words and all(w in r_artist for w in artist_words):
+                score += 14
+            elif artist_words and any(w in r_artist for w in artist_words):
+                score += 6
+            elif clean_artist:
+                score -= 12
+
+            if clean_title == r_title:
+                score += 20
+            elif title_words and all(w in r_title for w in title_words):
+                score += 14
+            elif title_words and any(w in r_title for w in title_words):
+                score += 5
+            else:
+                score -= 10
+
+            combined = f"{r_artist} {r_title} {r_album}"
+            for bm in bad_markers:
+                if bm in combined:
+                    score -= 25
+            for lm in live_markers:
+                if lm in combined and lm not in raw_title_norm:
+                    score -= 8
+
+            if score > best_score:
+                best_score = score
+                best_art = art_url
+
+        if best_art and best_score >= 8:
+            raw = _download_image_bytes(best_art)
+            if raw:
+                return raw
+    except Exception:
+        pass
+
+    # 2. Deezer public search fallback
+    try:
+        dz_url = "https://api.deezer.com/search?q=" + urllib.parse.quote(query) + "&limit=6"
+        req = urllib.request.Request(dz_url, headers={"User-Agent": "BandOefenplayer/1.0"})
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace")).get("data", [])
+        for item in data:
+            r_artist = _normalize_search_text((item.get("artist") or {}).get("name") or "")
+            r_title = _normalize_search_text(item.get("title") or "")
+            if (not clean_artist or clean_artist.split()[0] in r_artist) and clean_title.split()[0] in r_title:
+                alb = item.get("album") or {}
+                raw = _download_image_bytes(alb.get("cover_medium") or alb.get("cover_big") or alb.get("cover"))
+                if raw:
+                    return raw
+    except Exception:
+        pass
+
+    return None
+
+
 def resolve_audio_input(
     source: str,
     work_dir: Path,
@@ -180,6 +303,7 @@ def resolve_audio_input(
     artist = (artist_override or "").strip()
     title = (title_override or "").strip()
     source_type = "query"
+    spotify_thumb: str | None = None
 
     raw_audio: Path | None = None
 
@@ -191,9 +315,10 @@ def resolve_audio_input(
         title = title or pt
     elif "open.spotify.com/" in source or source.startswith("spotify:"):
         source_type = "spotify"
-        sp_artist, sp_title, _ = fetch_spotify_metadata(source)
+        sp_artist, sp_title, sp_thumb = fetch_spotify_metadata(source)
         artist = artist or sp_artist
         title = title or sp_title
+        spotify_thumb = sp_thumb
         query = f"{artist} - {title}".strip(" -")
         out_tmpl = str(work_dir / "downloaded.%(ext)s")
         run_cmd([
@@ -282,6 +407,7 @@ def resolve_audio_input(
         "artist": artist or "Onbekende artiest",
         "title": title or "Onbekend nummer",
         "source_type": source_type,
+        "spotify_thumb": spotify_thumb,
     }
 
 
@@ -810,6 +936,17 @@ def process_single_track(
 
         content_hash = hashlib.sha256(b"".join(hash_parts)).hexdigest()[:16]
 
+        # 4. Fetch & encrypt album cover art automatically
+        cover_rel = None
+        cover_hash = None
+        cover_bytes = fetch_album_cover(artist, title, resolved.get("spotify_thumb"))
+        if cover_bytes:
+            cov_enc = repo_dir / "data" / "covers" / f"{track_id}.enc"
+            cov_enc.parent.mkdir(parents=True, exist_ok=True)
+            cov_enc.write_bytes(encrypt_bytes(cover_bytes, key))
+            cover_rel = f"data/covers/{track_id}.enc"
+            cover_hash = hashlib.sha256(cover_bytes).hexdigest()[:16]
+
         playlist = load_playlist(repo_dir, key)
         # Auto-remove calibration demo track once a real track is added, and replace existing track in-place
         existing_tracks = [t for t in playlist.get("tracks", []) if not t.get("isDemo")]
@@ -829,6 +966,8 @@ def process_single_track(
             "lyricsName": lyrics_name,
             "chordsPath": chords_rel,
             "chordsName": chords_name,
+            "coverPath": cover_rel,
+            "coverHash": cover_hash,
             "driveBackingId": drive_backing_id,
             "driveVocalsId": drive_vocals_id,
             "modelUsed": model_filename,
@@ -977,7 +1116,7 @@ def cmd_remove(args: argparse.Namespace) -> None:
     kept = []
     for t in playlist.get("tracks", []):
         if t.get("id") == args.id:
-            for p_field in ("instPath", "vocPath", "lyricsPath", "chordsPath"):
+            for p_field in ("instPath", "vocPath", "lyricsPath", "chordsPath", "coverPath"):
                 rel = t.get(p_field)
                 if rel:
                     target = repo_dir / rel
@@ -1082,6 +1221,35 @@ def cmd_setlist_reorder(args: argparse.Namespace) -> None:
     save_playlist(repo_dir, key, playlist)
 
 
+def cmd_backfill_covers(args: argparse.Namespace) -> None:
+    repo_dir = Path(args.repo).resolve()
+    key, _ = load_encryption_key_from_config(args.config)
+    playlist = load_playlist(repo_dir, key)
+    updated = 0
+    for t in playlist.get("tracks", []):
+        if t.get("isDemo"):
+            continue
+        if not args.force and t.get("coverPath") and (repo_dir / t["coverPath"]).exists():
+            continue
+        tid = t["id"]
+        artist = t.get("artist") or ""
+        title = t.get("title") or ""
+        cover_bytes = fetch_album_cover(artist, title)
+        if cover_bytes:
+            cov_enc = repo_dir / "data" / "covers" / f"{tid}.enc"
+            cov_enc.parent.mkdir(parents=True, exist_ok=True)
+            cov_enc.write_bytes(encrypt_bytes(cover_bytes, key))
+            t["coverPath"] = f"data/covers/{tid}.enc"
+            t["coverHash"] = hashlib.sha256(cover_bytes).hexdigest()[:16]
+            updated += 1
+            print(f"OK cover: {artist} - {title} ({len(cover_bytes)} bytes)")
+        else:
+            print(f"MISS cover: {artist} - {title}")
+    if updated > 0:
+        save_playlist(repo_dir, key, playlist)
+    print(f"Backfilled {updated} cover(s).")
+
+
 def cmd_safety_check(args: argparse.Namespace) -> None:
     safety_check_git(Path(args.repo).resolve())
     print("Safety check PASSED: no unencrypted media or secret configs staged/untracked.")
@@ -1161,6 +1329,11 @@ def main() -> None:
     p_sro.add_argument("--id", default=None)
     p_sro.add_argument("--ids", nargs="+", required=True)
 
+    p_bc = sub.add_parser("backfill-covers", help="Automatically fetch and encrypt album covers for existing tracks")
+    p_bc.add_argument("--repo", required=True)
+    p_bc.add_argument("--config", required=True)
+    p_bc.add_argument("--force", action="store_true")
+
     p_sc = sub.add_parser("safety-check", help="Check git status for forbidden unencrypted files")
     p_sc.add_argument("--repo", required=True)
 
@@ -1183,6 +1356,8 @@ def main() -> None:
         cmd_setlist_remove(args)
     elif args.cmd == "setlist-reorder":
         cmd_setlist_reorder(args)
+    elif args.cmd == "backfill-covers":
+        cmd_backfill_covers(args)
     elif args.cmd == "safety-check":
         cmd_safety_check(args)
 
