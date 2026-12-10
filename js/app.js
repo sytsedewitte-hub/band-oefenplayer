@@ -74,8 +74,6 @@ const els = {
   zoomFitBtn: $("zoom-fit-btn"),
   zoomInBtn: $("zoom-in-btn"),
   nightModeBtn: $("night-mode-btn"),
-  autoscrollBtn: $("autoscroll-btn"),
-  autoscrollSpeed: $("autoscroll-speed"),
   pdfScrollContainer: $("pdf-scroll-container"),
   pdfEmptyState: $("pdf-empty-state"),
   pdfPages: $("pdf-pages"),
@@ -1261,17 +1259,6 @@ els.nightModeBtn.addEventListener("click", () => {
   const next = els.nightModeBtn.getAttribute("aria-pressed") !== "true";
   els.nightModeBtn.setAttribute("aria-pressed", String(next));
   pdfViewer.setNightMode(next);
-});
-
-els.autoscrollBtn.addEventListener("click", () => {
-  const next = els.autoscrollBtn.getAttribute("aria-pressed") !== "true";
-  els.autoscrollBtn.setAttribute("aria-pressed", String(next));
-  pdfViewer.setAutoScroll(next);
-});
-
-els.autoscrollSpeed.addEventListener("input", (e) => {
-  paintSlider(e.target);
-  pdfViewer.setAutoScrollSpeed(e.target.value);
 });
 
 /* Audio Engine & Mixer Events */
