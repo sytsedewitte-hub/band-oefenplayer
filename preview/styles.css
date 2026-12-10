@@ -1588,10 +1588,6 @@ button:disabled {
   background: linear-gradient(to right, #fff 0, #fff var(--fill), #4d4d4d var(--fill), #4d4d4d 100%);
 }
 
-.mini-slider {
-  width: 90px;
-}
-
 /* ==================== Player bar (bottom) ==================== */
 .player-bar {
   grid-area: player;

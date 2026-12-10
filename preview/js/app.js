@@ -1,4 +1,4 @@
-import { deriveVaultKey, decryptBop1, decryptJson } from "./crypto.js?v=4";
+import { deriveVaultKey, decryptBop1, decryptJson } from "./crypto.js?v=5";
 import {
   assetUrl,
   clearAllBlobs,
@@ -11,9 +11,9 @@ import {
   loadAuthKey,
   putBlob,
   saveAuthKey,
-} from "./offline-store.js?v=4";
-import { DualStemEngine } from "./audio-engine.js?v=4";
-import { PdfStageViewer } from "./pdf-viewer.js?v=4";
+} from "./offline-store.js?v=5";
+import { DualStemEngine } from "./audio-engine.js?v=5";
+import { PdfStageViewer } from "./pdf-viewer.js?v=5";
 
 const PLAYLIST_PATH = document.documentElement.dataset.playlist || "data/playlist.enc";
 const VAULT_PATH = "data/vault.json";
@@ -74,8 +74,6 @@ const els = {
   zoomFitBtn: $("zoom-fit-btn"),
   zoomInBtn: $("zoom-in-btn"),
   nightModeBtn: $("night-mode-btn"),
-  autoscrollBtn: $("autoscroll-btn"),
-  autoscrollSpeed: $("autoscroll-speed"),
   pdfScrollContainer: $("pdf-scroll-container"),
   pdfEmptyState: $("pdf-empty-state"),
   pdfPages: $("pdf-pages"),
@@ -1261,17 +1259,6 @@ els.nightModeBtn.addEventListener("click", () => {
   const next = els.nightModeBtn.getAttribute("aria-pressed") !== "true";
   els.nightModeBtn.setAttribute("aria-pressed", String(next));
   pdfViewer.setNightMode(next);
-});
-
-els.autoscrollBtn.addEventListener("click", () => {
-  const next = els.autoscrollBtn.getAttribute("aria-pressed") !== "true";
-  els.autoscrollBtn.setAttribute("aria-pressed", String(next));
-  pdfViewer.setAutoScroll(next);
-});
-
-els.autoscrollSpeed.addEventListener("input", (e) => {
-  paintSlider(e.target);
-  pdfViewer.setAutoScrollSpeed(e.target.value);
 });
 
 /* Audio Engine & Mixer Events */
