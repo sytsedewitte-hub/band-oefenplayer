@@ -1,4 +1,4 @@
-const CACHE_NAME = "band-oefenplayer-shell-v4";
+const CACHE_NAME = "band-oefenplayer-shell-v5";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -18,7 +18,19 @@ const SHELL_ASSETS = [
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS)).then(() => self.skipWaiting())
+    caches
+      .open(CACHE_NAME)
+      .then((cache) =>
+        Promise.all(
+          SHELL_ASSETS.map((asset) =>
+            fetch(new Request(asset, { cache: "reload" })).then((res) => {
+              if (!res.ok) throw new Error(`SW precache HTTP ${res.status} voor ${asset}`);
+              return cache.put(asset, res);
+            })
+          )
+        )
+      )
+      .then(() => self.skipWaiting())
   );
 });
 

@@ -1064,7 +1064,7 @@ async function bootstrap() {
 
   if ("serviceWorker" in navigator && document.documentElement.dataset.noSw === undefined) {
     try {
-      await navigator.serviceWorker.register("./sw.js");
+      await navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" });
     } catch (err) {
       console.warn("Service worker registratie overgeslagen:", err);
     }
