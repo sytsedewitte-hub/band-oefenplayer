@@ -1,4 +1,4 @@
-const CACHE_NAME = "band-oefenplayer-shell-v1";
+const CACHE_NAME = "band-oefenplayer-shell-v1b";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -35,10 +35,15 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.includes("/preview/")) return;
 
   // Encrypted media and PDFs are handled explicitly via IndexedDB in offline-store.js,
   // with network fallback when online.
-  if (url.pathname.includes("/data/tracks/") || url.pathname.includes("/data/pdfs/")) {
+  if (
+    url.pathname.includes("/data/tracks/") ||
+    url.pathname.includes("/data/pdfs/") ||
+    url.pathname.includes("/data/covers/")
+  ) {
     event.respondWith(
       caches.match(req).then((hit) => hit || fetch(req))
     );
