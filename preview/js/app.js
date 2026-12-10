@@ -110,6 +110,9 @@ const els = {
   lyricsToggleBtn: $("lyrics-toggle-btn"),
   pbLoopBtn: $("pb-loop-btn"),
   mixerToggleBtn: $("mixer-toggle-btn"),
+  pbVocalToggleBtn: $("pb-vocal-toggle-btn"),
+  pbVocalToggleLabel: $("pb-vocal-toggle-label"),
+  pbVocalIconBtn: $("pb-vocal-icon-btn"),
   pbVocalSlider: $("pb-vocal-slider"),
 
   loopABtn: $("loop-a-btn"),
@@ -133,6 +136,10 @@ const state = {
   trackById: new Map(),
   setlists: [],
   blobMetaMap: new Map(),
+  coverUrls: new Map(),
+  coverHues: new Map(),
+  coverLoading: new Set(),
+  coverFailed: new Set(),
   activeTrackId: null,
   activeDocKind: "lyrics",
   viewId: VIEW_ALL,
@@ -187,10 +194,113 @@ function initials(str) {
   return (list[0][0] + list[1][0]).toUpperCase();
 }
 
+function extractDominantHue(url) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const size = 24;
+        const canvas = document.createElement("canvas");
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        ctx.drawImage(img, 0, 0, size, size);
+        const { data } = ctx.getImageData(0, 0, size, size);
+        let sinSum = 0;
+        let cosSum = 0;
+        let weightSum = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          const r = data[i] / 255;
+          const g = data[i + 1] / 255;
+          const b = data[i + 2] / 255;
+          const max = Math.max(r, g, b);
+          const min = Math.min(r, g, b);
+          const d = max - min;
+          if (d < 0.08) continue;
+          const l = (max + min) / 2;
+          const s = d / (1 - Math.abs(2 * l - 1) || 1);
+          let h = 0;
+          if (max === r) h = ((g - b) / d) % 6;
+          else if (max === g) h = (b - r) / d + 2;
+          else h = (r - g) / d + 4;
+          const deg = (h * 60 + 360) % 360;
+          const w = s * (1 - Math.abs(l - 0.5));
+          const rad = (deg * Math.PI) / 180;
+          sinSum += Math.sin(rad) * w;
+          cosSum += Math.cos(rad) * w;
+          weightSum += w;
+        }
+        if (weightSum <= 0.01) {
+          resolve(null);
+          return;
+        }
+        const angle = ((Math.atan2(sinSum, cosSum) * 180) / Math.PI + 360) % 360;
+        resolve(Math.round(angle));
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+}
+
+function refreshCoverSlotsForTrack(trackId) {
+  const url = state.coverUrls.get(trackId);
+  if (!url) return;
+  for (const el of document.querySelectorAll(`[data-cover-id="${CSS.escape(trackId)}"]`)) {
+    el.classList.add("has-img");
+    el.innerHTML = `<img src="${url}" alt="" />`;
+  }
+  for (const el of document.querySelectorAll(`[data-cover-tile="${CSS.escape(trackId)}"]`)) {
+    el.innerHTML = `<img src="${url}" alt="" />`;
+  }
+  const hue = state.coverHues.get(trackId);
+  if (typeof hue === "number") {
+    if (trackId === state.activeTrackId) {
+      els.appShell.style.setProperty("--np-hue", String(hue));
+    }
+    if (!state.searchQuery.trim() && state.viewId !== VIEW_ALL) {
+      const sl = state.setlists.find((s) => s.id === state.viewId);
+      if (sl && sl.trackIds[0] === trackId) {
+        els.listView.style.setProperty("--hue", String(hue));
+      }
+    }
+  }
+}
+
+async function ensureTrackCover(track) {
+  if (!track || !track.coverPath || !state.cryptoKey) return;
+  if (state.coverUrls.has(track.id) || state.coverLoading.has(track.id) || state.coverFailed.has(track.id)) return;
+  state.coverLoading.add(track.id);
+  try {
+    const enc = await fetchEncryptedAsset(track.coverPath, track.coverHash || track.contentHash || "", {
+      saveToOffline: true,
+    });
+    const plain = await decryptBop1(enc, state.cryptoKey);
+    const blob = new Blob([plain], { type: "image/jpeg" });
+    const url = URL.createObjectURL(blob);
+    state.coverUrls.set(track.id, url);
+    const hue = await extractDominantHue(url);
+    if (typeof hue === "number") state.coverHues.set(track.id, hue);
+    refreshCoverSlotsForTrack(track.id);
+  } catch (err) {
+    state.coverFailed.add(track.id);
+    console.warn("Cover laden mislukt:", track.id, err);
+  } finally {
+    state.coverLoading.delete(track.id);
+  }
+}
+
 function trackCoverHtml(track) {
   if (!track) return `<div class="cover empty"><svg class="ic"><use href="#i-note" /></svg></div>`;
+  const url = state.coverUrls.get(track.id);
+  if (url) {
+    return `<div class="cover has-img" data-cover-id="${escapeHtml(track.id)}"><img src="${url}" alt="" /></div>`;
+  }
+  if (track.coverPath) ensureTrackCover(track);
   const label = track.artist || track.title;
-  return `<div class="cover" style="--h:${hueFor(label)}">${escapeHtml(initials(label))}</div>`;
+  return `<div class="cover" data-cover-id="${escapeHtml(track.id)}" style="--h:${hueFor(label)}">${escapeHtml(initials(label))}</div>`;
 }
 
 function setlistCoverHtml(setlist) {
@@ -202,8 +312,13 @@ function setlistCoverHtml(setlist) {
   const tiles = tracks
     .slice(0, 4)
     .map((t) => {
+      const url = state.coverUrls.get(t.id);
+      if (url) {
+        return `<span data-cover-tile="${escapeHtml(t.id)}"><img src="${url}" alt="" /></span>`;
+      }
+      if (t.coverPath) ensureTrackCover(t);
       const label = t.artist || t.title;
-      return `<span style="--h:${hueFor(label)}">${escapeHtml(initials(label))}</span>`;
+      return `<span data-cover-tile="${escapeHtml(t.id)}" style="--h:${hueFor(label)}">${escapeHtml(initials(label))}</span>`;
     })
     .join("");
   return `<div class="cover mosaic">${tiles}</div>`;
@@ -481,7 +596,7 @@ function renderHero(sections) {
   } else if (state.viewId !== VIEW_ALL) {
     const sl = state.setlists.find((s) => s.id === state.viewId);
     if (sl) {
-      hue = hueFor(sl.name);
+      hue = state.coverHues.get(sl.trackIds[0]) ?? hueFor(sl.name);
       title = sl.name;
       desc = [sl.description, sl.date].filter(Boolean).join(" • ");
       cover = setlistCoverHtml(sl);
@@ -595,7 +710,10 @@ function renderNowPlaying() {
   els.npTitle.textContent = track ? track.title : "Geen nummer";
   els.npArtist.textContent = track ? track.artist || "Onbekende artiest" : "Kies een nummer uit een setlijst";
   els.pbOffline.hidden = !(track && isTrackOfflineReady(track, state.blobMetaMap));
-  els.appShell.style.setProperty("--np-hue", String(track ? hueFor(track.artist || track.title) : 260));
+  els.appShell.style.setProperty(
+    "--np-hue",
+    String(track ? state.coverHues.get(track.id) ?? hueFor(track.artist || track.title) : 260)
+  );
 }
 
 function renderQueue() {
@@ -770,10 +888,19 @@ function updateVocalUi(pct) {
   paintSlider(els.vocalGuideSlider);
   paintSlider(els.pbVocalSlider);
   els.vocalPctReadout.textContent = `${val}%`;
+  els.pbVocalToggleBtn.setAttribute("aria-pressed", String(val > 0));
+  els.pbVocalToggleLabel.textContent = `${val}%`;
+  els.pbVocalIconBtn.setAttribute("aria-pressed", String(val > 0));
   for (const btn of els.presetBtns) {
     btn.classList.toggle("is-active", Number(btn.dataset.vocal) === val);
   }
   if (val > 0) state.lastNonZeroVocal = val;
+}
+
+function toggleVocalZeroHundred() {
+  const next = engine.vocGainPct > 0 ? 0 : 100;
+  engine.setVocalGain(next);
+  updateVocalUi(next);
 }
 
 function updateBackingUi(pct) {
@@ -973,6 +1100,11 @@ els.vaultForm.addEventListener("submit", async (e) => {
 els.lockAppBtn.addEventListener("click", async () => {
   engine.stop();
   pdfViewer.clear();
+  for (const url of state.coverUrls.values()) URL.revokeObjectURL(url);
+  state.coverUrls.clear();
+  state.coverHues.clear();
+  state.coverLoading.clear();
+  state.coverFailed.clear();
   await clearAuthKey();
   state.cryptoKey = null;
   state.activeTrackId = null;
@@ -1181,6 +1313,9 @@ for (const btn of els.tempoBtns) {
     engine.setPlaybackRate(Number(btn.dataset.rate));
   });
 }
+
+els.pbVocalToggleBtn.addEventListener("click", toggleVocalZeroHundred);
+els.pbVocalIconBtn.addEventListener("click", toggleVocalZeroHundred);
 
 for (const slider of [els.vocalGuideSlider, els.pbVocalSlider]) {
   slider.addEventListener("input", (e) => {

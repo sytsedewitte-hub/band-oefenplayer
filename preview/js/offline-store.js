@@ -158,4 +158,11 @@ export async function downloadTrackOffline(track) {
   for (const p of paths) {
     await fetchEncryptedAsset(p, track.contentHash || "", { saveToOffline: true });
   }
+  if (track.coverPath) {
+    try {
+      await fetchEncryptedAsset(track.coverPath, track.coverHash || track.contentHash || "", { saveToOffline: true });
+    } catch {
+      // Ignore optional cover download failure during offline batch
+    }
+  }
 }

@@ -364,6 +364,10 @@
 
       <div class="player-center">
         <div class="transport-buttons">
+          <button type="button" id="pb-vocal-toggle-btn" class="pb-vocal-toggle" aria-pressed="false" title="Schakel zang-hulplijn tussen 0% en 100%" aria-label="Schakel zang-hulplijn tussen 0% en 100%">
+            <svg class="ic ic-sm"><use href="#i-mic" /></svg>
+            <span id="pb-vocal-toggle-label">0%</span>
+          </button>
           <button type="button" id="jump-back-btn" class="player-icon-btn" title="10 seconden terug" aria-label="10 seconden terug" disabled>
             <svg class="ic"><use href="#i-back10" /></svg>
           </button>
@@ -408,7 +412,9 @@
           <svg class="ic"><use href="#i-tune" /></svg>
         </button>
         <div class="pb-vocal" title="Zang-hulplijn (M = aan/uit)">
-          <svg class="ic ic-sm"><use href="#i-vocal" /></svg>
+          <button type="button" id="pb-vocal-icon-btn" class="player-icon-btn small" aria-pressed="false" title="Schakel zang-hulplijn 0% / 100%" aria-label="Schakel zang-hulplijn tussen 0% en 100%">
+            <svg class="ic ic-sm"><use href="#i-vocal" /></svg>
+          </button>
           <input id="pb-vocal-slider" type="range" min="0" max="100" step="1" value="0" class="sp-slider" aria-label="Zang-hulplijn" />
         </div>
       </div>
