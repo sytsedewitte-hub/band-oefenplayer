@@ -12,7 +12,13 @@ export class PdfStageViewer {
     this.manualZoom = 1.0;
     this.nightMode = false;
     this.autoScrollActive = false;
-    this.autoScrollSpeed = 3;
+    this.autoScrollFactor = 1.0;
+    this.songDurationSec = 0;
+    this.playbackRate = 1.0;
+    this.isPlaying = false;
+    this.onAutoScrollChange = null;
+    this._pauseAware = false;
+    this._scrollPos = 0;
     this._scrollRaf = null;
     this._lastScrollTs = 0;
     this._renderToken = 0;
@@ -25,6 +31,23 @@ export class PdfStageViewer {
         this.rerender();
       }, 180);
     });
+  }
+
+  setSongTiming({ durationSec, playbackRate, isPlaying } = {}) {
+    if (typeof durationSec === "number" && Number.isFinite(durationSec)) {
+      this.songDurationSec = Math.max(0, durationSec);
+    }
+    if (typeof playbackRate === "number" && Number.isFinite(playbackRate) && playbackRate > 0) {
+      this.playbackRate = playbackRate;
+    }
+    if (typeof isPlaying === "boolean") {
+      this.isPlaying = isPlaying;
+      if (isPlaying && this.autoScrollActive) {
+        this._pauseAware = true;
+        this._lastScrollTs = performance.now();
+        this._scrollPos = this.scrollContainer.scrollTop;
+      }
+    }
   }
 
   async loadPdf(arrayBuffer) {
@@ -109,32 +132,67 @@ export class PdfStageViewer {
   }
 
   setAutoScrollSpeed(val) {
-    this.autoScrollSpeed = Math.max(1, Math.min(10, Number(val) || 3));
+    const num = Number(val);
+    this.autoScrollFactor = Math.max(0.4, Math.min(2.0, Number.isFinite(num) ? num : 1.0));
+  }
+
+  _computeScrollPxPerSec() {
+    const maxScroll = Math.max(0, this.scrollContainer.scrollHeight - this.scrollContainer.clientHeight);
+    if (maxScroll <= 0) return 0;
+    if (this.songDurationSec > 0) {
+      const activeSpan = Math.max(20, this.songDurationSec * 0.88);
+      const basePxPerSec = maxScroll / activeSpan;
+      return basePxPerSec * this.autoScrollFactor * this.playbackRate;
+    }
+    return 6 * this.autoScrollFactor;
   }
 
   setAutoScroll(enabled) {
-    this.autoScrollActive = Boolean(enabled);
-    if (!this.autoScrollActive) {
+    const next = Boolean(enabled);
+    if (!next) {
       this.stopAutoScroll();
       return;
     }
+    if (this.autoScrollActive) return;
+    this.autoScrollActive = true;
+    this._pauseAware = this.isPlaying;
+    this._scrollPos = this.scrollContainer.scrollTop;
     this._lastScrollTs = performance.now();
+    this.onAutoScrollChange?.(true);
+
     const step = (ts) => {
       if (!this.autoScrollActive) return;
       const dt = Math.min(0.1, (ts - this._lastScrollTs) / 1000);
       this._lastScrollTs = ts;
-      const pxPerSec = 10 + this.autoScrollSpeed * 9;
-      this.scrollContainer.scrollTop += pxPerSec * dt;
+
+      if (!(this._pauseAware && !this.isPlaying)) {
+        const currentTop = this.scrollContainer.scrollTop;
+        // Respect manual user scroll adjustments
+        if (Math.abs(currentTop - this._scrollPos) > 3) {
+          this._scrollPos = currentTop;
+        }
+        const pxPerSec = this._computeScrollPxPerSec();
+        if (pxPerSec > 0) {
+          const maxScroll = Math.max(0, this.scrollContainer.scrollHeight - this.scrollContainer.clientHeight);
+          this._scrollPos = Math.min(maxScroll, this._scrollPos + pxPerSec * dt);
+          this.scrollContainer.scrollTop = this._scrollPos;
+        }
+      }
       this._scrollRaf = requestAnimationFrame(step);
     };
     this._scrollRaf = requestAnimationFrame(step);
   }
 
   stopAutoScroll() {
+    const wasActive = this.autoScrollActive;
     this.autoScrollActive = false;
+    this._pauseAware = false;
     if (this._scrollRaf) {
       cancelAnimationFrame(this._scrollRaf);
       this._scrollRaf = null;
+    }
+    if (wasActive) {
+      this.onAutoScrollChange?.(false);
     }
   }
 }
