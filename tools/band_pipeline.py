@@ -427,19 +427,61 @@ def gdrive_upsert_file(local_path: Path, parent_folder_id: str, mime_type: str =
 def load_playlist(repo_dir: Path, key: bytes) -> dict[str, Any]:
     pl_enc = repo_dir / "data" / "playlist.enc"
     if not pl_enc.exists():
-        return {"version": 1, "updatedAt": dt.datetime.now(dt.timezone.utc).isoformat(), "tracks": []}
+        return {"version": 1, "updatedAt": dt.datetime.now(dt.timezone.utc).isoformat(), "tracks": [], "setlists": []}
     raw = decrypt_bytes(pl_enc.read_bytes(), key)
-    return json.loads(raw.decode("utf-8"))
+    data = json.loads(raw.decode("utf-8"))
+    data.setdefault("tracks", [])
+    data.setdefault("setlists", [])
+    return data
 
 
 def save_playlist(repo_dir: Path, key: bytes, playlist: dict[str, Any]) -> Path:
     playlist["version"] = 1
     playlist["updatedAt"] = dt.datetime.now(dt.timezone.utc).isoformat()
+    playlist.setdefault("tracks", [])
+    playlist.setdefault("setlists", [])
     pl_enc = repo_dir / "data" / "playlist.enc"
     pl_enc.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(playlist, indent=2, ensure_ascii=False).encode("utf-8")
     pl_enc.write_bytes(encrypt_bytes(payload, key))
     return pl_enc
+
+
+def assign_track_to_setlist(
+    playlist: dict[str, Any],
+    track_id: str,
+    setlist_name: str,
+    setlist_desc: str | None = None,
+    setlist_date: str | None = None,
+) -> dict[str, Any]:
+    setlists = playlist.setdefault("setlists", [])
+    target_slug = slugify(setlist_name)
+    sl = next(
+        (
+            s
+            for s in setlists
+            if s.get("id") == target_slug or (s.get("name") or "").strip().lower() == setlist_name.strip().lower()
+        ),
+        None,
+    )
+    if sl is None:
+        sl = {
+            "id": target_slug,
+            "name": setlist_name.strip(),
+            "description": (setlist_desc or "").strip(),
+            "date": (setlist_date or "").strip(),
+            "trackIds": [],
+        }
+        setlists.append(sl)
+    else:
+        if setlist_desc is not None:
+            sl["description"] = setlist_desc.strip()
+        if setlist_date is not None:
+            sl["date"] = setlist_date.strip()
+    track_ids = sl.setdefault("trackIds", [])
+    if track_id not in track_ids:
+        track_ids.append(track_id)
+    return sl
 
 
 def create_minimal_pdf(out_path: Path, title_line: str, body_lines: list[str]) -> Path:
@@ -674,6 +716,9 @@ def process_single_track(
     mdx_overlap: float = 0.15,
     skip_drive: bool = False,
     separator: Any | None = None,
+    setlist_name: str | None = None,
+    setlist_desc: str | None = None,
+    setlist_date: str | None = None,
 ) -> dict[str, Any]:
     drive_folder_id = cfg["gdrive_backing_tracks_folder_id"]
 
@@ -801,6 +846,8 @@ def process_single_track(
         if not replaced:
             tracks.append(record)
         playlist["tracks"] = tracks
+        if setlist_name:
+            assign_track_to_setlist(playlist, track_id, setlist_name, setlist_desc, setlist_date)
         save_playlist(repo_dir, key, playlist)
         return record
 
@@ -828,6 +875,9 @@ def cmd_add(args: argparse.Namespace) -> None:
         model_filename=model_filename,
         mdx_overlap=args.mdx_overlap,
         skip_drive=args.skip_drive,
+        setlist_name=args.setlist,
+        setlist_desc=args.setlist_desc,
+        setlist_date=args.setlist_date,
     )
 
     if args.push:
@@ -867,11 +917,15 @@ def cmd_batch(args: argparse.Namespace) -> None:
             title = (item.get("title") or "").strip()
             base_display = sanitize_filename(f"{artist} - {title}" if artist else title)
             track_id = slugify(base_display)
+            item_setlist = item.get("setlist") or args.setlist
 
             if args.skip_existing:
                 pl = load_playlist(repo_dir, key)
                 existing = next((t for t in pl.get("tracks", []) if t.get("id") == track_id and not t.get("isDemo")), None)
                 if existing:
+                    if item_setlist:
+                        assign_track_to_setlist(pl, track_id, item_setlist, args.setlist_desc, args.setlist_date)
+                        save_playlist(repo_dir, key, pl)
                     print(f"[{idx}/{total}] Skip existing: {artist} - {title}", flush=True)
                     continue
 
@@ -890,6 +944,9 @@ def cmd_batch(args: argparse.Namespace) -> None:
                 mdx_overlap=args.mdx_overlap,
                 skip_drive=args.skip_drive,
                 separator=separator,
+                setlist_name=item_setlist,
+                setlist_desc=args.setlist_desc,
+                setlist_date=args.setlist_date,
             )
             dt_sec = _time.time() - t0
             print(
@@ -929,6 +986,8 @@ def cmd_remove(args: argparse.Namespace) -> None:
         else:
             kept.append(t)
     playlist["tracks"] = kept
+    for sl in playlist.get("setlists", []):
+        sl["trackIds"] = [tid for tid in sl.get("trackIds", []) if tid != args.id]
     save_playlist(repo_dir, key, playlist)
     print(f"Removed {before - len(kept)} track(s); {len(kept)} remaining.")
 
@@ -943,6 +1002,84 @@ def cmd_reorder(args: argparse.Namespace) -> None:
     playlist["tracks"] = new_order + remaining
     save_playlist(repo_dir, key, playlist)
     print("Reordered playlist:", [t["id"] for t in playlist["tracks"]])
+
+
+def cmd_setlist_upsert(args: argparse.Namespace) -> None:
+    repo_dir = Path(args.repo).resolve()
+    key, _ = load_encryption_key_from_config(args.config)
+    playlist = load_playlist(repo_dir, key)
+    valid_ids = {t["id"] for t in playlist.get("tracks", [])}
+    setlists = playlist.setdefault("setlists", [])
+    sl_id = args.id or slugify(args.name)
+    sl = next(
+        (
+            s
+            for s in setlists
+            if s.get("id") == sl_id or (s.get("name") or "").strip().lower() == args.name.strip().lower()
+        ),
+        None,
+    )
+    if sl is None:
+        sl = {
+            "id": sl_id,
+            "name": args.name.strip(),
+            "description": (args.desc or "").strip(),
+            "date": (args.date or "").strip(),
+            "trackIds": [],
+        }
+        setlists.append(sl)
+    else:
+        sl["name"] = args.name.strip()
+        if args.desc is not None:
+            sl["description"] = args.desc.strip()
+        if args.date is not None:
+            sl["date"] = args.date.strip()
+
+    if args.ids is not None:
+        clean_ids = [tid for tid in args.ids if tid in valid_ids]
+        if args.replace:
+            sl["trackIds"] = clean_ids
+        else:
+            existing = sl.setdefault("trackIds", [])
+            for tid in clean_ids:
+                if tid not in existing:
+                    existing.append(tid)
+
+    save_playlist(repo_dir, key, playlist)
+    print(json.dumps(sl, indent=2, ensure_ascii=False))
+
+
+def cmd_setlist_remove(args: argparse.Namespace) -> None:
+    repo_dir = Path(args.repo).resolve()
+    key, _ = load_encryption_key_from_config(args.config)
+    playlist = load_playlist(repo_dir, key)
+    before = len(playlist.get("setlists", []))
+    playlist["setlists"] = [s for s in playlist.get("setlists", []) if s.get("id") != args.id]
+    save_playlist(repo_dir, key, playlist)
+    print(f"Removed {before - len(playlist['setlists'])} setlist(s); {len(playlist['setlists'])} remaining.")
+
+
+def cmd_setlist_reorder(args: argparse.Namespace) -> None:
+    repo_dir = Path(args.repo).resolve()
+    key, _ = load_encryption_key_from_config(args.config)
+    playlist = load_playlist(repo_dir, key)
+    setlists = playlist.setdefault("setlists", [])
+    if args.id:
+        sl = next((s for s in setlists if s.get("id") == args.id), None)
+        if sl is None:
+            raise RuntimeError(f"Setlist niet gevonden: {args.id}")
+        valid_ids = {t["id"] for t in playlist.get("tracks", [])}
+        new_order = [tid for tid in args.ids if tid in valid_ids]
+        remaining = [tid for tid in sl.get("trackIds", []) if tid not in set(new_order) and tid in valid_ids]
+        sl["trackIds"] = new_order + remaining
+        print(f"Reordered setlist {args.id}:", sl["trackIds"])
+    else:
+        by_id = {s["id"]: s for s in setlists}
+        new_order = [by_id[sid] for sid in args.ids if sid in by_id]
+        remaining = [s for s in setlists if s["id"] not in set(args.ids)]
+        playlist["setlists"] = new_order + remaining
+        print("Reordered setlists:", [s["id"] for s in playlist["setlists"]])
+    save_playlist(repo_dir, key, playlist)
 
 
 def cmd_safety_check(args: argparse.Namespace) -> None:
@@ -966,6 +1103,9 @@ def main() -> None:
     p_add.add_argument("--title", default=None)
     p_add.add_argument("--lyrics-pdf", default=None)
     p_add.add_argument("--chords-pdf", default=None)
+    p_add.add_argument("--setlist", default=None, help="Optional setlist name to assign this track to")
+    p_add.add_argument("--setlist-desc", default=None)
+    p_add.add_argument("--setlist-date", default=None)
     p_add.add_argument("--model", default=None)
     p_add.add_argument("--mdx-overlap", type=float, default=0.15)
     p_add.add_argument("--karaoke", action="store_true", help="Use UVR_MDXNET_KARA_2.onnx (keeps backing vocals)")
@@ -976,6 +1116,9 @@ def main() -> None:
     p_batch.add_argument("--repo", required=True)
     p_batch.add_argument("--config", required=True)
     p_batch.add_argument("--manifest", required=True, help="JSON array of {source, artist, title, lyrics_pdf, chords_pdf}")
+    p_batch.add_argument("--setlist", default=None)
+    p_batch.add_argument("--setlist-desc", default=None)
+    p_batch.add_argument("--setlist-date", default=None)
     p_batch.add_argument("--model", default=None)
     p_batch.add_argument("--mdx-overlap", type=float, default=0.1)
     p_batch.add_argument("--karaoke", action="store_true")
@@ -997,6 +1140,27 @@ def main() -> None:
     p_ro.add_argument("--config", required=True)
     p_ro.add_argument("--ids", nargs="+", required=True)
 
+    p_su = sub.add_parser("setlist-upsert", help="Create or update a setlist and assign tracks")
+    p_su.add_argument("--repo", required=True)
+    p_su.add_argument("--config", required=True)
+    p_su.add_argument("--name", required=True)
+    p_su.add_argument("--id", default=None)
+    p_su.add_argument("--desc", default=None)
+    p_su.add_argument("--date", default=None)
+    p_su.add_argument("--ids", nargs="*", default=None)
+    p_su.add_argument("--replace", action="store_true")
+
+    p_sr = sub.add_parser("setlist-remove", help="Remove a setlist (keeps tracks)")
+    p_sr.add_argument("--repo", required=True)
+    p_sr.add_argument("--config", required=True)
+    p_sr.add_argument("--id", required=True)
+
+    p_sro = sub.add_parser("setlist-reorder", help="Reorder tracks in a setlist (or reorder setlists if --id omitted)")
+    p_sro.add_argument("--repo", required=True)
+    p_sro.add_argument("--config", required=True)
+    p_sro.add_argument("--id", default=None)
+    p_sro.add_argument("--ids", nargs="+", required=True)
+
     p_sc = sub.add_parser("safety-check", help="Check git status for forbidden unencrypted files")
     p_sc.add_argument("--repo", required=True)
 
@@ -1013,6 +1177,12 @@ def main() -> None:
         cmd_remove(args)
     elif args.cmd == "reorder":
         cmd_reorder(args)
+    elif args.cmd == "setlist-upsert":
+        cmd_setlist_upsert(args)
+    elif args.cmd == "setlist-remove":
+        cmd_setlist_remove(args)
+    elif args.cmd == "setlist-reorder":
+        cmd_setlist_reorder(args)
     elif args.cmd == "safety-check":
         cmd_safety_check(args)
 
