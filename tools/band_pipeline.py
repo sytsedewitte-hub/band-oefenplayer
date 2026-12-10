@@ -268,6 +268,15 @@ def resolve_audio_input(
         str(canonical_wav),
     ])
 
+    # Peak-normalize to 0.99 so quiet tracks do not trigger audio-separator's `* peak` under-subtraction bug
+    import numpy as np
+    import soundfile as sf
+
+    pcm, sr = sf.read(str(canonical_wav))
+    peak = float(np.max(np.abs(pcm))) if pcm.size else 0.0
+    if peak > 1e-6:
+        sf.write(str(canonical_wav), pcm * (0.99 / peak), sr, subtype="PCM_16")
+
     return {
         "wav_path": canonical_wav,
         "artist": artist or "Onbekende artiest",
@@ -290,7 +299,7 @@ def create_mdx_separator(
         output_dir=str(output_dir),
         output_format="WAV",
         model_file_dir=model_dir,
-        normalization_threshold=0.9,
+        normalization_threshold=0.99,
         mdx_params={
             "hop_length": 1024,
             "segment_size": 256,
@@ -757,8 +766,8 @@ def process_single_track(
         content_hash = hashlib.sha256(b"".join(hash_parts)).hexdigest()[:16]
 
         playlist = load_playlist(repo_dir, key)
-        # Auto-remove calibration demo track once a real track is added
-        tracks = [t for t in playlist.get("tracks", []) if not t.get("isDemo") and t.get("id") != track_id]
+        # Auto-remove calibration demo track once a real track is added, and replace existing track in-place
+        existing_tracks = [t for t in playlist.get("tracks", []) if not t.get("isDemo")]
 
         record = {
             "id": track_id,
@@ -781,7 +790,16 @@ def process_single_track(
             "sourceType": resolved["source_type"],
             "contentHash": content_hash,
         }
-        tracks.append(record)
+        replaced = False
+        tracks = []
+        for t in existing_tracks:
+            if t.get("id") == track_id:
+                tracks.append(record)
+                replaced = True
+            else:
+                tracks.append(t)
+        if not replaced:
+            tracks.append(record)
         playlist["tracks"] = tracks
         save_playlist(repo_dir, key, playlist)
         return record
