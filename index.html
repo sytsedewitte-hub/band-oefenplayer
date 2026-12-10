@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="description" content="Privé Band Oefenplayer met 0–100% zang-hulplijn, gekoppelde lyrics-PDF's en offline-modus." />
+  <meta name="theme-color" content="#14171c" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Oefenplayer" />
+  <title>Band Oefenplayer</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Vault Unlock Screen -->
+  <section id="vault-screen" class="vault-screen" aria-label="Kluis ontgrendelen">
+    <div class="vault-card">
+      <div class="vault-brand">
+        <img src="./icons/icon.svg" alt="Band Oefenplayer logo" class="vault-logo" width="52" height="52" />
+        <div>
+          <h1 class="vault-title">Band Oefenplayer</h1>
+          <p class="vault-subtitle">AES-256-GCM versleutelde oefenomgeving</p>
+        </div>
+      </div>
+
+      <form id="vault-form" class="vault-form" autocomplete="off">
+        <label for="vault-passphrase" class="vault-label">Band-toegangscode</label>
+        <div class="passphrase-row">
+          <input
+            id="vault-passphrase"
+            type="password"
+            class="vault-input"
+            placeholder="Voer toegangscode in…"
+            required
+            autocomplete="current-password"
+          />
+          <button type="button" id="toggle-pass-vis" class="icon-btn" aria-label="Toon of verberg toegangscode" title="Toon/verberg">
+            <span id="pass-vis-label">Toon</span>
+          </button>
+        </div>
+
+        <label class="remember-row">
+          <input id="remember-device" type="checkbox" checked />
+          <span>Ontgrendeld blijven op dit apparaat</span>
+        </label>
+
+        <p id="vault-error" class="vault-error" role="alert" hidden></p>
+
+        <button type="submit" id="unlock-btn" class="primary-btn vault-submit">
+          Ontgrendel oefenlijst
+        </button>
+      </form>
+
+      <div class="vault-footer">
+        <span id="vault-network-hint" class="mono-meta">Status controleren…</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main App Shell -->
+  <div id="app-shell" class="app-shell" hidden>
+    <header class="top-bar">
+      <div class="top-left">
+        <img src="./icons/icon.svg" alt="" class="top-logo" width="28" height="28" />
+        <span class="top-title">Band Oefenplayer</span>
+        <span id="connection-badge" class="status-badge" title="Verbindingsstatus">Online</span>
+      </div>
+
+      <div class="top-actions">
+        <button type="button" id="stage-mode-btn" class="tool-btn" aria-pressed="false" title="Verberg zijbalk voor maximaal scherm op iPad/podium">
+          Podium-modus
+        </button>
+        <button type="button" id="lock-app-btn" class="tool-btn tool-btn-subtle" title="Vergrendel en wis sessiesleutel">
+          Vergrendel
+        </button>
+      </div>
+    </header>
+
+    <!-- Mobile Section Tabs -->
+    <nav class="mobile-tabs" aria-label="Navigatie">
+      <button type="button" id="tab-list-btn" class="mobile-tab is-active" data-tab="list">
+        Oefenlijst <span id="mobile-track-count" class="tab-count">0</span>
+      </button>
+      <button type="button" id="tab-stage-btn" class="mobile-tab" data-tab="stage">
+        Lyrics &amp; Mixer
+      </button>
+    </nav>
+
+    <div class="workspace">
+      <!-- Left Tracklist Panel -->
+      <aside id="sidebar-panel" class="sidebar-panel" aria-label="Oefenlijst">
+        <div class="sidebar-header">
+          <div class="search-wrap">
+            <input
+              id="track-search"
+              type="search"
+              class="search-input"
+              placeholder="Zoek nummer of artiest…"
+              aria-label="Zoek in oefenlijst"
+            />
+          </div>
+          <div class="offline-batch-bar">
+            <button type="button" id="download-all-offline-btn" class="secondary-btn full-width">
+              Hele lijst offline opslaan
+            </button>
+            <div id="batch-progress-wrap" class="batch-progress-wrap" hidden>
+              <div class="batch-progress-track">
+                <div id="batch-progress-fill" class="batch-progress-fill"></div>
+              </div>
+              <span id="batch-progress-text" class="mono-meta">0 / 0</span>
+            </div>
+          </div>
+        </div>
+
+        <ul id="track-list" class="track-list" role="listbox" aria-label="Nummers"></ul>
+
+        <div class="sidebar-footer">
+          <span id="offline-summary" class="mono-meta">0 offline beschikbaar</span>
+          <button type="button" id="clear-cache-btn" class="text-btn" title="Verwijder opgeslagen offline bestanden">
+            Cache wissen
+          </button>
+        </div>
+      </aside>
+
+      <!-- Center Lyrics / Chords PDF Stage -->
+      <main id="stage-panel" class="stage-panel" aria-label="Lyrics en Akkoorden">
+        <div class="stage-toolbar">
+          <div class="track-heading">
+            <div id="active-track-title" class="active-title">Kies een nummer</div>
+            <div id="active-track-meta" class="active-meta">Selecteer een nummer uit de oefenlijst</div>
+          </div>
+
+          <div class="pdf-controls">
+            <div id="doc-type-switch" class="segmented-group" hidden>
+              <button type="button" id="doc-lyrics-btn" class="seg-btn is-active" data-doc="lyrics">Tekst</button>
+              <button type="button" id="doc-chords-btn" class="seg-btn" data-doc="chords">Akkoorden</button>
+            </div>
+
+            <div class="control-group" aria-label="PDF Zoom">
+              <button type="button" id="zoom-out-btn" class="icon-ctrl-btn" title="Uitzoomen">−</button>
+              <button type="button" id="zoom-fit-btn" class="ctrl-btn" title="Passend maken">Passend</button>
+              <button type="button" id="zoom-in-btn" class="icon-ctrl-btn" title="Inzoomen">+</button>
+            </div>
+
+            <button type="button" id="night-mode-btn" class="ctrl-btn" aria-pressed="false" title="Donkere podiumweergave voor PDF">
+              Nacht
+            </button>
+
+            <div class="control-group autoscroll-group">
+              <button type="button" id="autoscroll-btn" class="ctrl-btn" aria-pressed="false" title="Automatisch scrollen">
+                Auto-scroll
+              </button>
+              <input
+                id="autoscroll-speed"
+                type="range"
+                min="1"
+                max="10"
+                value="3"
+                class="mini-slider"
+                aria-label="Scrollsnelheid"
+                title="Scrollsnelheid"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div id="pdf-scroll-container" class="pdf-scroll-container">
+          <div id="pdf-empty-state" class="pdf-empty-state">
+            <p class="empty-headline">Geen document geladen</p>
+            <p class="empty-sub">Kies een nummer om de backing track en bijbehorende lyrics-PDF te openen.</p>
+          </div>
+          <div id="pdf-pages" class="pdf-pages"></div>
+        </div>
+      </main>
+    </div>
+
+    <!-- Bottom Dual-Stem Transport & Mixer Console -->
+    <footer id="mixer-console" class="mixer-console" aria-label="Audio mixer en transport">
+      <div id="audio-status-banner" class="audio-status-banner" hidden></div>
+
+      <!-- Scrubber Row -->
+      <div class="scrubber-row">
+        <span id="time-current" class="timecode">0:00</span>
+        <input
+          id="seek-slider"
+          type="range"
+          min="0"
+          max="1000"
+          value="0"
+          class="seek-slider"
+          aria-label="Afspeelpositie"
+          disabled
+        />
+        <span id="time-total" class="timecode">0:00</span>
+      </div>
+
+      <!-- Main Controls Grid -->
+      <div class="console-grid">
+        <!-- Transport & A-B Loop & Tempo -->
+        <div class="transport-cluster">
+          <div class="transport-buttons">
+            <button type="button" id="jump-back-btn" class="console-btn" title="10 seconden terug" disabled>−10s</button>
+            <button type="button" id="play-pause-btn" class="play-btn" title="Afspelen / Pauzeren (Spatie)" disabled>
+              <span id="play-pause-label">▶ Afspelen</span>
+            </button>
+            <button type="button" id="jump-fwd-btn" class="console-btn" title="10 seconden vooruit" disabled>+10s</button>
+          </div>
+
+          <div class="loop-tempo-row">
+            <div class="loop-group" aria-label="A-B Loop">
+              <button type="button" id="loop-a-btn" class="mini-btn" title="Markeer startpunt A" disabled>A</button>
+              <button type="button" id="loop-b-btn" class="mini-btn" title="Markeer eindpunt B" disabled>B</button>
+              <button type="button" id="loop-toggle-btn" class="mini-btn" aria-pressed="false" title="A-B Loop aan/uit" disabled>Loop</button>
+              <button type="button" id="loop-clear-btn" class="mini-btn" title="Wis A-B Loop" disabled>✕</button>
+            </div>
+
+            <div class="tempo-group" aria-label="Tempo">
+              <button type="button" class="tempo-btn" data-rate="0.75">0.75×</button>
+              <button type="button" class="tempo-btn" data-rate="0.9">0.9×</button>
+              <button type="button" class="tempo-btn is-active" data-rate="1">1.0×</button>
+              <button type="button" class="tempo-btn" data-rate="1.1">1.1×</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Zang-hulplijn 0-100% + Backing Fader -->
+        <div class="faders-cluster">
+          <div class="fader-card fader-vocals">
+            <div class="fader-header">
+              <label for="vocal-guide-slider" class="fader-label">Zang-hulplijn</label>
+              <span id="vocal-pct-readout" class="pct-readout pct-amber">0%</span>
+            </div>
+            <input
+              id="vocal-guide-slider"
+              type="range"
+              min="0"
+              max="100"
+              step="1"
+              value="0"
+              class="studio-fader fader-track-amber"
+              aria-label="Zang-hulplijn percentage"
+            />
+            <div class="preset-row">
+              <button type="button" class="preset-btn is-active" data-vocal="0">0% Backing</button>
+              <button type="button" class="preset-btn" data-vocal="25">25% Hulplijn</button>
+              <button type="button" class="preset-btn" data-vocal="50">50%</button>
+              <button type="button" class="preset-btn" data-vocal="100">100% Origineel</button>
+            </div>
+          </div>
+
+          <div class="fader-card fader-backing">
+            <div class="fader-header">
+              <label for="backing-slider" class="fader-label">Instrumentaal</label>
+              <span id="backing-pct-readout" class="pct-readout pct-emerald">100%</span>
+            </div>
+            <input
+              id="backing-slider"
+              type="range"
+              min="0"
+              max="100"
+              step="1"
+              value="100"
+              class="studio-fader fader-track-emerald"
+              aria-label="Instrumentaal volume percentage"
+            />
+            <div class="fader-hint-row">
+              <span class="mono-meta">Sample-locked Web Audio mixer</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

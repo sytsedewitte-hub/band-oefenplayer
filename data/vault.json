@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "format": "BOP1",
+  "kdf": "PBKDF2-SHA256",
+  "iterations": 250000,
+  "salt_hex": "b5e69ada1fef0d455f110b80dc675aeb"
+}
