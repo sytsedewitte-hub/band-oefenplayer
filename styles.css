@@ -1577,6 +1577,11 @@ button:disabled {
   width: 90px;
 }
 
+.autoscroll-factor {
+  min-width: 34px;
+  font-variant-numeric: tabular-nums;
+}
+
 /* ==================== Player bar (bottom) ==================== */
 .player-bar {
   grid-area: player;

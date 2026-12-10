@@ -1,4 +1,4 @@
-const CACHE_NAME = "band-oefenplayer-shell-v2";
+const CACHE_NAME = "band-oefenplayer-shell-v3";
 const SHELL_ASSETS = [
   "./",
   "./index.html",

@@ -76,6 +76,7 @@ const els = {
   nightModeBtn: $("night-mode-btn"),
   autoscrollBtn: $("autoscroll-btn"),
   autoscrollSpeed: $("autoscroll-speed"),
+  autoscrollFactor: $("autoscroll-factor"),
   pdfScrollContainer: $("pdf-scroll-container"),
   pdfEmptyState: $("pdf-empty-state"),
   pdfPages: $("pdf-pages"),
@@ -146,10 +147,125 @@ const state = {
   loadingTrackToken: 0,
   lastEngineState: null,
   batchBusy: false,
+  lastMediaPosSyncMs: 0,
 };
 
 const engine = new DualStemEngine();
 const pdfViewer = new PdfStageViewer(els.pdfScrollContainer, els.pdfPages, els.pdfEmptyState);
+pdfViewer.onAutoScrollChange = (active) => {
+  els.autoscrollBtn.setAttribute("aria-pressed", String(Boolean(active)));
+};
+
+const artworkCache = new Map();
+function buildTrackArtworkList(track) {
+  const icon192 = new URL(assetUrl("icons/icon-192.png"), window.location.href).href;
+  const icon512 = new URL(assetUrl("icons/icon-512.png"), window.location.href).href;
+  if (!track) {
+    return [
+      { src: icon192, sizes: "192x192", type: "image/png" },
+      { src: icon512, sizes: "512x512", type: "image/png" },
+    ];
+  }
+  const label = track.artist || track.title || "?";
+  const cacheKey = `${hueFor(label)}:${initials(label)}`;
+  let dataUrl = artworkCache.get(cacheKey);
+  if (!dataUrl && typeof document !== "undefined") {
+    try {
+      const size = 256;
+      const canvas = document.createElement("canvas");
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext("2d");
+      const hue = hueFor(label);
+      const grad = ctx.createLinearGradient(0, 0, size, size);
+      grad.addColorStop(0, `hsl(${hue} 55% 46%)`);
+      grad.addColorStop(1, `hsl(${(hue + 40) % 360} 50% 22%)`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, size, size);
+      ctx.fillStyle = "rgba(255, 255, 255, 0.94)";
+      ctx.font = "800 96px Figtree, system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(initials(label), size / 2, size / 2 + 4);
+      dataUrl = canvas.toDataURL("image/png");
+      artworkCache.set(cacheKey, dataUrl);
+    } catch {
+      dataUrl = null;
+    }
+  }
+  const list = [];
+  if (dataUrl) list.push({ src: dataUrl, sizes: "256x256", type: "image/png" });
+  list.push({ src: icon192, sizes: "192x192", type: "image/png" });
+  list.push({ src: icon512, sizes: "512x512", type: "image/png" });
+  return list;
+}
+
+function setMediaHandler(action, fn) {
+  if (!("mediaSession" in navigator)) return;
+  try {
+    navigator.mediaSession.setActionHandler(action, fn);
+  } catch {
+    // Unsupported action in this browser
+  }
+}
+
+function updateMediaSessionActions() {
+  if (!("mediaSession" in navigator)) return;
+  const ids = state.context.ids || [];
+  const idx = ids.indexOf(state.activeTrackId);
+  const canPrev = idx > 0 || (state.transportReady && idx >= 0);
+  const canNext = idx >= 0 && idx < ids.length - 1;
+
+  setMediaHandler("play", () => engine.play());
+  setMediaHandler("pause", () => engine.pause());
+  setMediaHandler("stop", () => engine.stop());
+  setMediaHandler("seekbackward", (d) => engine.jump(-(d?.seekOffset || 10)));
+  setMediaHandler("seekforward", (d) => engine.jump(d?.seekOffset || 10));
+  setMediaHandler("seekto", (d) => {
+    if (typeof d?.seekTime === "number") engine.seek(d.seekTime);
+  });
+  setMediaHandler("previoustrack", canPrev ? () => stepTrack(-1) : null);
+  setMediaHandler("nexttrack", canNext ? () => stepTrack(1) : null);
+}
+
+function updateMediaSessionMetadata(track) {
+  if (!("mediaSession" in navigator) || typeof MediaMetadata === "undefined") return;
+  if (!track) {
+    navigator.mediaSession.metadata = null;
+    navigator.mediaSession.playbackState = "none";
+    return;
+  }
+  navigator.mediaSession.metadata = new MediaMetadata({
+    title: track.title || "Onbekend nummer",
+    artist: track.artist || "Onbekende artiest",
+    album: state.context.label || "Band Oefenplayer",
+    artwork: buildTrackArtworkList(track),
+  });
+  updateMediaSessionActions();
+}
+
+function syncMediaSessionPosition(currentTime, duration, playbackRate) {
+  if (!("mediaSession" in navigator) || typeof navigator.mediaSession.setPositionState !== "function") return;
+  if (!duration || !Number.isFinite(duration) || duration <= 0) return;
+  const rate = Math.max(0.5, Math.min(2.0, Number(playbackRate) || 1.0));
+  const pos = Math.max(0, Math.min(duration, Number(currentTime) || 0));
+  try {
+    navigator.mediaSession.setPositionState({
+      duration,
+      playbackRate: rate,
+      position: pos,
+    });
+  } catch {
+    // Ignore invalid position state errors on older browsers
+  }
+}
+
+function syncMediaSessionState(detail) {
+  if (!("mediaSession" in navigator)) return;
+  navigator.mediaSession.playbackState = detail.isPlaying ? "playing" : state.transportReady ? "paused" : "none";
+  updateMediaSessionActions();
+  syncMediaSessionPosition(detail.currentTime, detail.duration, detail.playbackRate);
+}
 
 /* ==================== Helpers ==================== */
 function escapeHtml(str) {
@@ -713,6 +829,7 @@ async function selectTrack(trackId, ctxKey = null, opts = {}) {
   els.activeTrackMeta.textContent = `${track.artist || "Onbekend"} • ${formatTime(track.durationSec)}${
     track.isDemo ? " • Systeemtest" : ""
   }${state.context.label ? ` • ${state.context.label}` : ""}`;
+  updateMediaSessionMetadata(track);
   setTransportEnabled(false);
   setBanner(`Ontsleutelen en laden van "${track.title}"…`);
 
@@ -729,10 +846,25 @@ async function selectTrack(trackId, ctxKey = null, opts = {}) {
     ]);
     if (token !== state.loadingTrackToken) return;
 
-    await Promise.all([engine.loadStems(plainInst, plainVoc), loadActivePdfForTrack(track, state.activeDocKind)]);
+    await Promise.all([
+      engine.loadStems(plainInst, plainVoc, { keepMediaSession: autoplay }),
+      loadActivePdfForTrack(track, state.activeDocKind),
+    ]);
     if (token !== state.loadingTrackToken) return;
 
+    pdfViewer.setSongTiming({
+      durationSec: engine.duration || track.durationSec || 0,
+      playbackRate: engine.playbackRate,
+      isPlaying: false,
+    });
     setTransportEnabled(true);
+    updateMediaSessionMetadata(track);
+    syncMediaSessionState({
+      isPlaying: engine.isPlaying,
+      currentTime: engine.offset,
+      duration: engine.duration,
+      playbackRate: engine.playbackRate,
+    });
     setBanner("");
     if (autoplay) {
       try {
@@ -811,6 +943,13 @@ function syncTransportUi(detail) {
   for (const btn of els.tempoBtns) {
     btn.classList.toggle("is-active", Number(btn.dataset.rate) === Number(detail.playbackRate));
   }
+
+  pdfViewer.setSongTiming({
+    durationSec: detail.duration || state.trackById.get(state.activeTrackId)?.durationSec || 0,
+    playbackRate: detail.playbackRate,
+    isPlaying: detail.isPlaying,
+  });
+  syncMediaSessionState(detail);
 
   if (playingChanged) updatePlayingIndicators();
   updatePrevNextButtons();
@@ -973,6 +1112,7 @@ els.vaultForm.addEventListener("submit", async (e) => {
 els.lockAppBtn.addEventListener("click", async () => {
   engine.stop();
   pdfViewer.clear();
+  updateMediaSessionMetadata(null);
   await clearAuthKey();
   state.cryptoKey = null;
   state.activeTrackId = null;
@@ -1130,18 +1270,26 @@ els.nightModeBtn.addEventListener("click", () => {
 els.autoscrollBtn.addEventListener("click", () => {
   const next = els.autoscrollBtn.getAttribute("aria-pressed") !== "true";
   els.autoscrollBtn.setAttribute("aria-pressed", String(next));
+  pdfViewer.setAutoScrollSpeed(els.autoscrollSpeed.value);
   pdfViewer.setAutoScroll(next);
 });
 
 els.autoscrollSpeed.addEventListener("input", (e) => {
   paintSlider(e.target);
-  pdfViewer.setAutoScrollSpeed(e.target.value);
+  const val = Number(e.target.value) || 1.0;
+  els.autoscrollFactor.textContent = `${val.toFixed(1)}×`;
+  pdfViewer.setAutoScrollSpeed(val);
 });
 
 /* Audio Engine & Mixer Events */
 engine.addEventListener("statechange", (e) => syncTransportUi(e.detail));
 engine.addEventListener("timeupdate", (e) => {
   if (!state.isSeeking) updateSeekUi(e.detail.currentTime, e.detail.duration);
+  const now = performance.now();
+  if (now - state.lastMediaPosSyncMs >= 1000) {
+    state.lastMediaPosSyncMs = now;
+    syncMediaSessionPosition(e.detail.currentTime, e.detail.duration, engine.playbackRate);
+  }
 });
 
 els.playPauseBtn.addEventListener("click", () => engine.togglePlay());

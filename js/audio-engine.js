@@ -1,3 +1,28 @@
+function createSilentWavUrl(seconds = 4) {
+  const sampleRate = 8000;
+  const numSamples = Math.max(8000, Math.floor(sampleRate * seconds));
+  const dataBytes = numSamples * 2;
+  const buf = new ArrayBuffer(44 + dataBytes);
+  const v = new DataView(buf);
+  const writeStr = (off, s) => {
+    for (let i = 0; i < s.length; i += 1) v.setUint8(off + i, s.charCodeAt(i));
+  };
+  writeStr(0, "RIFF");
+  v.setUint32(4, 36 + dataBytes, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  v.setUint32(16, 16, true); // PCM chunk size
+  v.setUint16(20, 1, true); // PCM
+  v.setUint16(22, 1, true); // mono
+  v.setUint32(24, sampleRate, true);
+  v.setUint32(28, sampleRate * 2, true);
+  v.setUint16(32, 2, true);
+  v.setUint16(34, 16, true);
+  writeStr(36, "data");
+  v.setUint32(40, dataBytes, true);
+  return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+}
+
 export class DualStemEngine extends EventTarget {
   constructor() {
     super();
@@ -24,6 +49,63 @@ export class DualStemEngine extends EventTarget {
     this._rafId = null;
     this._wakeLock = null;
     this._suppressEnded = false;
+    this._mediaAudio = null;
+    this._mediaUrl = null;
+    this._expectedMediaPlaying = false;
+
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible" && this.isPlaying) {
+          this._acquireWakeLock();
+        }
+      });
+    }
+  }
+
+  _ensureMediaBridge() {
+    if (this._mediaAudio || typeof Audio === "undefined") return this._mediaAudio;
+    this._mediaUrl = createSilentWavUrl(4);
+    const audio = new Audio(this._mediaUrl);
+    audio.loop = true;
+    audio.preload = "auto";
+    audio.playsInline = true;
+    audio.volume = 1.0;
+    audio.muted = false;
+    audio.addEventListener("pause", () => {
+      if (this._expectedMediaPlaying && this.isPlaying) {
+        this.pause();
+      }
+    });
+    audio.addEventListener("play", () => {
+      if (!this._expectedMediaPlaying && !this.isPlaying && this.instBuffer) {
+        this.play();
+      }
+    });
+    this._mediaAudio = audio;
+    return audio;
+  }
+
+  _startMediaBridge() {
+    const audio = this._ensureMediaBridge();
+    if (!audio) return;
+    this._expectedMediaPlaying = true;
+    if (audio.paused) {
+      const p = audio.play();
+      if (p && typeof p.catch === "function") {
+        p.catch(() => {});
+      }
+    }
+  }
+
+  _pauseMediaBridge() {
+    this._expectedMediaPlaying = false;
+    if (this._mediaAudio && !this._mediaAudio.paused) {
+      try {
+        this._mediaAudio.pause();
+      } catch {
+        // Ignore
+      }
+    }
   }
 
   _ensureContext() {
@@ -70,8 +152,8 @@ export class DualStemEngine extends EventTarget {
     }
   }
 
-  async loadStems(instArrayBuffer, vocArrayBuffer) {
-    this.stop();
+  async loadStems(instArrayBuffer, vocArrayBuffer, { keepMediaSession = false } = {}) {
+    this.stop({ keepMediaSession });
     const ctx = this._ensureContext();
     const [instDecoded, vocDecoded] = await Promise.all([
       ctx.decodeAudioData(instArrayBuffer.slice(0)),
@@ -144,6 +226,7 @@ export class DualStemEngine extends EventTarget {
 
   async play() {
     if (!this.instBuffer || !this.vocBuffer) return;
+    this._startMediaBridge();
     const ctx = this._ensureContext();
     if (ctx.state === "suspended") {
       await ctx.resume();
@@ -183,6 +266,7 @@ export class DualStemEngine extends EventTarget {
         this.isPlaying = false;
         this.offset = this.duration;
         this._stopSourcesOnly();
+        this._pauseMediaBridge();
         this._releaseWakeLock();
         this._emitState();
         this.dispatchEvent(new CustomEvent("ended"));
@@ -205,13 +289,17 @@ export class DualStemEngine extends EventTarget {
     if (!this.isPlaying) return;
     this._syncOffsetNow();
     this._stopSourcesOnly();
+    this._pauseMediaBridge();
     this.isPlaying = false;
     this._releaseWakeLock();
     this._emitState();
   }
 
-  stop() {
+  stop({ keepMediaSession = false } = {}) {
     this._stopSourcesOnly();
+    if (!keepMediaSession) {
+      this._pauseMediaBridge();
+    }
     this.isPlaying = false;
     this.offset = 0;
     this._releaseWakeLock();
