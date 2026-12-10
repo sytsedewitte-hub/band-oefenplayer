@@ -3,6 +3,14 @@ const DB_VERSION = 1;
 const STORE_AUTH = "auth";
 const STORE_BLOBS = "blobs";
 
+// Base URL for data assets. The live app uses "./"; a preview build in a
+// subfolder sets <html data-base="../"> so it can reuse the same encrypted data.
+const DATA_BASE = (typeof document !== "undefined" && document.documentElement.dataset.base) || "./";
+
+export function assetUrl(path) {
+  return `${DATA_BASE}${path}`;
+}
+
 function openDB() {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
@@ -134,7 +142,7 @@ export async function fetchEncryptedAsset(path, contentHash = "", { saveToOfflin
   if (cached) {
     return cached;
   }
-  const resp = await fetch(`./${path}`, { cache: "no-store" });
+  const resp = await fetch(assetUrl(path), { cache: "no-store" });
   if (!resp.ok) {
     throw new Error(`Kon bestand niet laden (${resp.status}): ${path}`);
   }
@@ -149,5 +157,12 @@ export async function downloadTrackOffline(track) {
   const paths = getRequiredTrackPaths(track);
   for (const p of paths) {
     await fetchEncryptedAsset(p, track.contentHash || "", { saveToOffline: true });
+  }
+  if (track.coverPath) {
+    try {
+      await fetchEncryptedAsset(track.coverPath, track.coverHash || track.contentHash || "", { saveToOffline: true });
+    } catch {
+      // Ignore optional cover download failure during offline batch
+    }
   }
 }

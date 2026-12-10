@@ -1,6 +1,6 @@
 import * as pdfjsLib from "../vendor/pdf.min.mjs";
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = "./vendor/pdf.worker.min.mjs";
+pdfjsLib.GlobalWorkerOptions.workerSrc = new URL("../vendor/pdf.worker.min.mjs", import.meta.url).href;
 
 export class PdfStageViewer {
   constructor(scrollContainer, pagesContainer, emptyStateEl) {
@@ -11,10 +11,6 @@ export class PdfStageViewer {
     this.fitMode = true;
     this.manualZoom = 1.0;
     this.nightMode = false;
-    this.autoScrollActive = false;
-    this.autoScrollSpeed = 3;
-    this._scrollRaf = null;
-    this._lastScrollTs = 0;
     this._renderToken = 0;
 
     let resizeTimer = null;
@@ -30,7 +26,6 @@ export class PdfStageViewer {
   async loadPdf(arrayBuffer) {
     this._renderToken += 1;
     const token = this._renderToken;
-    this.stopAutoScroll();
     this.pagesContainer.innerHTML = "";
     this.emptyStateEl.hidden = true;
 
@@ -43,7 +38,6 @@ export class PdfStageViewer {
 
   clear(message = "Geen PDF beschikbaar voor dit nummer.") {
     this._renderToken += 1;
-    this.stopAutoScroll();
     this.pdfDoc = null;
     this.pagesContainer.innerHTML = "";
     this.emptyStateEl.hidden = false;
@@ -106,35 +100,5 @@ export class PdfStageViewer {
   setNightMode(enabled) {
     this.nightMode = Boolean(enabled);
     this.pagesContainer.classList.toggle("is-night-mode", this.nightMode);
-  }
-
-  setAutoScrollSpeed(val) {
-    this.autoScrollSpeed = Math.max(1, Math.min(10, Number(val) || 3));
-  }
-
-  setAutoScroll(enabled) {
-    this.autoScrollActive = Boolean(enabled);
-    if (!this.autoScrollActive) {
-      this.stopAutoScroll();
-      return;
-    }
-    this._lastScrollTs = performance.now();
-    const step = (ts) => {
-      if (!this.autoScrollActive) return;
-      const dt = Math.min(0.1, (ts - this._lastScrollTs) / 1000);
-      this._lastScrollTs = ts;
-      const pxPerSec = 10 + this.autoScrollSpeed * 9;
-      this.scrollContainer.scrollTop += pxPerSec * dt;
-      this._scrollRaf = requestAnimationFrame(step);
-    };
-    this._scrollRaf = requestAnimationFrame(step);
-  }
-
-  stopAutoScroll() {
-    this.autoScrollActive = false;
-    if (this._scrollRaf) {
-      cancelAnimationFrame(this._scrollRaf);
-      this._scrollRaf = null;
-    }
   }
 }

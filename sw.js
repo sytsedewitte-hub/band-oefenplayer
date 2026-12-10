@@ -1,4 +1,4 @@
-const CACHE_NAME = "band-oefenplayer-shell-v1b";
+const CACHE_NAME = "band-oefenplayer-shell-v5";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -18,7 +18,19 @@ const SHELL_ASSETS = [
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS)).then(() => self.skipWaiting())
+    caches
+      .open(CACHE_NAME)
+      .then((cache) =>
+        Promise.all(
+          SHELL_ASSETS.map((asset) =>
+            fetch(new Request(asset, { cache: "reload" })).then((res) => {
+              if (!res.ok) throw new Error(`SW precache HTTP ${res.status} voor ${asset}`);
+              return cache.put(asset, res);
+            })
+          )
+        )
+      )
+      .then(() => self.skipWaiting())
   );
 });
 
@@ -35,15 +47,13 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+
+  // Never serve cached /preview/ assets from the root PWA service worker.
   if (url.pathname.includes("/preview/")) return;
 
   // Encrypted media and PDFs are handled explicitly via IndexedDB in offline-store.js,
   // with network fallback when online.
-  if (
-    url.pathname.includes("/data/tracks/") ||
-    url.pathname.includes("/data/pdfs/") ||
-    url.pathname.includes("/data/covers/")
-  ) {
+  if (url.pathname.includes("/data/tracks/") || url.pathname.includes("/data/pdfs/") || url.pathname.includes("/data/covers/")) {
     event.respondWith(
       caches.match(req).then((hit) => hit || fetch(req))
     );
@@ -66,19 +76,16 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Stale-while-revalidate for app shell assets
+  // Network-first for app shell assets so HTML, CSS, and JS always match when online
   event.respondWith(
-    caches.match(req).then((cached) => {
-      const net = fetch(req)
-        .then((res) => {
-          if (res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
-          }
-          return res;
-        })
-        .catch(() => cached);
-      return cached || net;
-    })
+    fetch(req)
+      .then((res) => {
+        if (res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+        }
+        return res;
+      })
+      .catch(() => caches.match(req))
   );
 });
