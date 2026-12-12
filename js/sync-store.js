@@ -59,17 +59,32 @@ export function extractBop1Buffer(bytesOrBuf) {
   return null;
 }
 
-async function pullBlobBySha(sha, headers) {
-  const url = `https://api.github.com/repos/${SYNC_OWNER}/${SYNC_REPO}/git/blobs/${encodeURIComponent(sha)}?t=${Date.now()}`;
-  const resp = await fetch(url, { headers, cache: "no-store" });
-  if (!resp.ok) return null;
-  const data = await resp.json();
-  return extractBop1Buffer(base64ToBytes(data.content || ""));
+async function decryptSyncPayload(bop1Buf, cryptoKey) {
+  try {
+    return await decryptJson(bop1Buf, cryptoKey);
+  } catch (err) {
+    if (err?.name === "OperationError") {
+      throw new Error("Kan cloud-sync niet ontsleutelen met deze band-toegangscode.");
+    }
+    throw err;
+  }
 }
 
-async function pullViaRaw(cryptoKey) {
+async function pullBlobBySha(sha, headers) {
+  try {
+    const url = `https://api.github.com/repos/${SYNC_OWNER}/${SYNC_REPO}/git/blobs/${encodeURIComponent(sha)}?t=${Date.now()}`;
+    const resp = await fetch(url, { headers });
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    return extractBop1Buffer(base64ToBytes(data.content || ""));
+  } catch {
+    return null;
+  }
+}
+
+async function pullViaRaw(cryptoKey, knownSha = null) {
   const url = `https://raw.githubusercontent.com/${SYNC_OWNER}/${SYNC_REPO}/${SYNC_BRANCH}/${SYNC_FILE_PATH}?t=${Date.now()}`;
-  const resp = await fetch(url, { cache: "no-store" });
+  const resp = await fetch(url);
   if (resp.status === 404) {
     return { state: null, sha: null, source: "remote-empty" };
   }
@@ -81,9 +96,9 @@ async function pullViaRaw(cryptoKey) {
   if (!bop1Buf) {
     throw new Error("Ongeldig bestandsformaat in cloud-sync.");
   }
-  const state = await decryptJson(bop1Buf, cryptoKey);
-  await putBlob(SYNC_BLOB_KEY, bop1Buf, "raw");
-  return { state, sha: null, source: "remote" };
+  const state = await decryptSyncPayload(bop1Buf, cryptoKey);
+  await putBlob(SYNC_BLOB_KEY, bop1Buf, knownSha || "raw");
+  return { state, sha: knownSha, source: "remote" };
 }
 
 async function readCachedOfflineState(cryptoKey) {
@@ -103,6 +118,7 @@ export async function pullRemoteState(cryptoKey, token = "") {
   }
 
   if (navigator.onLine) {
+    let triedRaw = false;
     try {
       const headers = { Accept: "application/vnd.github+json" };
       if (token) {
@@ -110,7 +126,6 @@ export async function pullRemoteState(cryptoKey, token = "") {
       }
       const resp = await fetch(`${apiContentsUrl()}?ref=${SYNC_BRANCH}&t=${Date.now()}`, {
         headers,
-        cache: "no-store",
       });
 
       if (resp.status === 404) {
@@ -123,28 +138,40 @@ export async function pullRemoteState(cryptoKey, token = "") {
         if (!bop1Buf && data.sha) {
           bop1Buf = await pullBlobBySha(data.sha, headers);
         }
-        if (!bop1Buf && !token) {
-          return await pullViaRaw(cryptoKey);
-        }
         if (!bop1Buf) {
-          throw new Error("Ongeldig bestandsformaat in cloud-sync.");
+          triedRaw = true;
+          return await pullViaRaw(cryptoKey, data.sha || null);
         }
-        const state = await decryptJson(bop1Buf, cryptoKey);
+        const state = await decryptSyncPayload(bop1Buf, cryptoKey);
         await putBlob(SYNC_BLOB_KEY, bop1Buf, data.sha || "");
         return { state, sha: data.sha || null, source: "remote" };
       }
 
-      if (!token && (resp.status === 403 || resp.status === 429)) {
+      const isRateLimited =
+        resp.status === 429 ||
+        (resp.status === 403 && resp.headers.get("x-ratelimit-remaining") === "0");
+
+      if ((!token && (resp.status === 403 || resp.status === 429)) || isRateLimited) {
+        triedRaw = true;
         return await pullViaRaw(cryptoKey);
       }
 
       if (token && (resp.status === 401 || resp.status === 403)) {
-        throw new Error("Sync-token ongeldig of onvoldoende rechten.");
+        throw new Error(`Sync-token ongeldig of onvoldoende rechten (HTTP ${resp.status}).`);
       }
 
       throw new Error(`GitHub sync fout (${resp.status}).`);
     } catch (err) {
-      if (err?.message?.includes("Sync-token")) throw err;
+      if (err?.message?.includes("Sync-token") || err?.message?.includes("ontsleutelen")) {
+        throw err;
+      }
+      if (!triedRaw) {
+        try {
+          return await pullViaRaw(cryptoKey);
+        } catch (rawErr) {
+          if (rawErr?.message?.includes("ontsleutelen")) throw rawErr;
+        }
+      }
       const offlineState = await readCachedOfflineState(cryptoKey);
       if (offlineState) {
         return { state: offlineState, sha: null, source: "offline-cache" };
@@ -226,12 +253,11 @@ export async function validateSyncToken(token) {
   if (!clean) {
     throw new Error("Voer een geldige GitHub-token in.");
   }
-  const resp = await fetch(`https://api.github.com/repos/${SYNC_OWNER}/${SYNC_REPO}`, {
+  const resp = await fetch(`https://api.github.com/repos/${SYNC_OWNER}/${SYNC_REPO}?t=${Date.now()}`, {
     headers: {
       Accept: "application/vnd.github+json",
       Authorization: `Bearer ${clean}`,
     },
-    cache: "no-store",
   });
   if (resp.status === 401) {
     throw new Error("Ongeldige token (401). Controleer of je de volledige token hebt geplakt.");

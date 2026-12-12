@@ -1,4 +1,4 @@
-const CACHE_NAME = "band-oefenplayer-shell-v7";
+const CACHE_NAME = "band-oefenplayer-shell-v8";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -45,6 +45,13 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+function fetchFresh(req) {
+  if (req.mode === "navigate") {
+    return fetch(req.url, { cache: "no-cache", credentials: "same-origin" });
+  }
+  return fetch(req, { cache: "no-cache" });
+}
+
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return;
@@ -66,7 +73,7 @@ self.addEventListener("fetch", (event) => {
   // Network-first for vault.json & playlist.enc so setlist updates arrive immediately when online
   if (url.pathname.endsWith("/data/vault.json") || url.pathname.endsWith("/data/playlist.enc")) {
     event.respondWith(
-      fetch(req)
+      fetchFresh(req)
         .then((res) => {
           if (res.ok) {
             const copy = res.clone();
@@ -74,14 +81,14 @@ self.addEventListener("fetch", (event) => {
           }
           return res;
         })
-        .catch(() => caches.match(req))
+        .catch(() => caches.match(req, { ignoreSearch: true }))
     );
     return;
   }
 
   // Network-first for app shell assets so HTML, CSS, and JS always match when online
   event.respondWith(
-    fetch(req)
+    fetchFresh(req)
       .then((res) => {
         if (res.ok) {
           const copy = res.clone();
@@ -89,6 +96,6 @@ self.addEventListener("fetch", (event) => {
         }
         return res;
       })
-      .catch(() => caches.match(req))
+      .catch(() => caches.match(req, { ignoreSearch: true }))
   );
 });

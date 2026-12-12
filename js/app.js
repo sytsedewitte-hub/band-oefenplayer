@@ -41,7 +41,7 @@ import {
   sortTrackIds,
   updatePlaylist,
 } from "./user-state.js";
-import { pullRemoteState, pushRemoteState, validateSyncToken } from "./sync-store.js";
+import { pullRemoteState, pushRemoteState, validateSyncToken } from "./sync-store.js?v=8";
 
 const PLAYLIST_PATH = document.documentElement.dataset.playlist || "data/playlist.enc";
 const VAULT_PATH = "data/vault.json";
@@ -1687,7 +1687,18 @@ async function bootstrap() {
 
   if ("serviceWorker" in navigator && document.documentElement.dataset.noSw === undefined) {
     try {
-      await navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" });
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        if (!hadController) return;
+        const lastReload = Number(sessionStorage.getItem("bop_sw_reloaded_at") || 0);
+        if (Date.now() - lastReload < 15000) return;
+        sessionStorage.setItem("bop_sw_reloaded_at", String(Date.now()));
+        window.location.reload();
+      });
+      const reg = await navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" });
+      if (navigator.onLine) {
+        reg.update().catch(() => {});
+      }
     } catch (err) {
       console.warn("Service worker registratie overgeslagen:", err);
     }
