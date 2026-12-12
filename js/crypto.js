@@ -32,8 +32,32 @@ export async function deriveVaultKey(passphrase, vaultMeta) {
     baseKey,
     { name: "AES-GCM", length: 256 },
     false,
-    ["decrypt"]
+    ["encrypt", "decrypt"]
   );
+}
+
+export function canEncryptWithKey(cryptoKey) {
+  return Boolean(cryptoKey && Array.isArray(cryptoKey.usages) && cryptoKey.usages.includes("encrypt"));
+}
+
+export async function encryptBop1(data, cryptoKey) {
+  const plainBytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const encrypted = await crypto.subtle.encrypt(
+    {
+      name: "AES-GCM",
+      iv,
+      additionalData: AAD_BYTES,
+    },
+    cryptoKey,
+    plainBytes
+  );
+  const ctBytes = new Uint8Array(encrypted);
+  const out = new Uint8Array(4 + 12 + ctBytes.byteLength);
+  out.set(AAD_BYTES, 0);
+  out.set(iv, 4);
+  out.set(ctBytes, 16);
+  return out.buffer;
 }
 
 export async function decryptBop1(arrayBuffer, cryptoKey) {
@@ -56,6 +80,11 @@ export async function decryptBop1(arrayBuffer, cryptoKey) {
     cryptoKey,
     ciphertext
   );
+}
+
+export async function encryptJson(obj, cryptoKey) {
+  const encoded = new TextEncoder().encode(JSON.stringify(obj));
+  return encryptBop1(encoded, cryptoKey);
 }
 
 export async function decryptJson(arrayBuffer, cryptoKey) {

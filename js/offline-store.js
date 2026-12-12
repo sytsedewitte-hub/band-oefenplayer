@@ -70,6 +70,26 @@ export async function clearAuthKey() {
   return txPromise(STORE_AUTH, "readwrite", (s) => s.delete("vaultKey"));
 }
 
+export async function saveSyncToken(token) {
+  const clean = String(token || "").trim();
+  return txPromise(STORE_AUTH, "readwrite", (s) =>
+    s.put({
+      id: "syncToken",
+      token: clean,
+      savedAt: Date.now(),
+    })
+  );
+}
+
+export async function loadSyncToken() {
+  const rec = await txPromise(STORE_AUTH, "readonly", (s) => s.get("syncToken"));
+  return rec && typeof rec.token === "string" ? rec.token : "";
+}
+
+export async function clearSyncToken() {
+  return txPromise(STORE_AUTH, "readwrite", (s) => s.delete("syncToken"));
+}
+
 export async function putBlob(path, arrayBuffer, contentHash = "") {
   return txPromise(STORE_BLOBS, "readwrite", (s) =>
     s.put({

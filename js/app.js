@@ -1,19 +1,47 @@
-import { deriveVaultKey, decryptBop1, decryptJson } from "./crypto.js";
+import { canEncryptWithKey, deriveVaultKey, decryptBop1, decryptJson } from "./crypto.js";
 import {
   assetUrl,
   clearAllBlobs,
   clearAuthKey,
+  clearSyncToken,
   downloadTrackOffline,
   fetchEncryptedAsset,
   getAllBlobMeta,
   getBlob,
   isTrackOfflineReady,
   loadAuthKey,
+  loadSyncToken,
   putBlob,
   saveAuthKey,
+  saveSyncToken,
 } from "./offline-store.js";
 import { DualStemEngine } from "./audio-engine.js";
 import { PdfStageViewer } from "./pdf-viewer.js";
+import {
+  TRANSPOSE_MAX,
+  TRANSPOSE_MIN,
+  addTrackToPlaylist,
+  clampSemitones,
+  createPlaylist,
+  deletePlaylist,
+  formatAddedDate,
+  getSortForView,
+  getTranspose,
+  hasUserContent,
+  isPendingSync,
+  loadLocalUserState,
+  loadSortPrefs,
+  mergeUserState,
+  moveTrackInPlaylist,
+  removeTrackFromPlaylist,
+  saveLocalUserState,
+  saveSortPref,
+  setPendingSync,
+  setTranspose,
+  sortTrackIds,
+  updatePlaylist,
+} from "./user-state.js";
+import { pullRemoteState, pushRemoteState, validateSyncToken } from "./sync-store.js";
 
 const PLAYLIST_PATH = document.documentElement.dataset.playlist || "data/playlist.enc";
 const VAULT_PATH = "data/vault.json";
@@ -37,12 +65,17 @@ const els = {
   appShell: $("app-shell"),
   connectionBadge: $("connection-badge"),
   homeBtn: $("home-btn"),
+  syncBtn: $("sync-btn"),
+  syncBtnIcon: $("sync-btn-icon"),
+  syncDot: $("sync-dot"),
   stageModeBtn: $("stage-mode-btn"),
   lockAppBtn: $("lock-app-btn"),
   mobileTabs: Array.from(document.querySelectorAll(".mobile-tab")),
   mobileTrackCount: $("mobile-track-count"),
 
   trackSearch: $("track-search"),
+  newPlaylistBtn: $("new-playlist-btn"),
+  libraryFilterChips: Array.from(document.querySelectorAll("[data-lib-filter]")),
   libraryList: $("library-list"),
   offlineChip: $("offline-chip"),
   offlineSummary: $("offline-summary"),
@@ -62,6 +95,15 @@ const els = {
   batchProgressWrap: $("batch-progress-wrap"),
   batchProgressFill: $("batch-progress-fill"),
   batchProgressText: $("batch-progress-text"),
+  customPlActions: $("custom-pl-actions"),
+  plAddTracksBtn: $("pl-add-tracks-btn"),
+  plEditBtn: $("pl-edit-btn"),
+  plDeleteBtn: $("pl-delete-btn"),
+  sortSelect: $("sort-select"),
+  sortDirBtn: $("sort-dir-btn"),
+  sortDirIcon: $("sort-dir-icon"),
+  trackTable: document.querySelector(".track-table"),
+  thSortBtns: Array.from(document.querySelectorAll(".th-sort-btn")),
   trackList: $("track-list"),
 
   lyricsBackBtn: $("lyrics-back-btn"),
@@ -119,11 +161,54 @@ const els = {
   loopClearBtn: $("loop-clear-btn"),
   tempoBtns: Array.from(document.querySelectorAll(".tempo-btn")),
 
+  transposeReadout: $("transpose-readout"),
+  transposeDownBtn: $("transpose-down-btn"),
+  transposeResetBtn: $("transpose-reset-btn"),
+  transposeUpBtn: $("transpose-up-btn"),
+  transposeContextHint: $("transpose-context-hint"),
+
   vocalGuideSlider: $("vocal-guide-slider"),
   vocalPctReadout: $("vocal-pct-readout"),
   presetBtns: Array.from(document.querySelectorAll(".preset-btn")),
   backingSlider: $("backing-slider"),
   backingPctReadout: $("backing-pct-readout"),
+
+  playlistModal: $("playlist-modal"),
+  plModalTitle: $("pl-modal-title"),
+  plForm: $("pl-form"),
+  plNameInput: $("pl-name-input"),
+  plDescInput: $("pl-desc-input"),
+
+  addToPlaylistModal: $("add-to-playlist-modal"),
+  atpTrackLabel: $("atp-track-label"),
+  atpList: $("atp-list"),
+  atpQuickForm: $("atp-quick-form"),
+  atpNewName: $("atp-new-name"),
+
+  pickTracksModal: $("pick-tracks-modal"),
+  pickModalTitle: $("pick-modal-title"),
+  pickSearchInput: $("pick-search-input"),
+  pickTracksList: $("pick-tracks-list"),
+
+  syncModal: $("sync-modal"),
+  syncStatusDotLg: $("sync-status-dot-lg"),
+  syncStatusText: $("sync-status-text"),
+  syncLastTime: $("sync-last-time"),
+  syncNowBtn: $("sync-now-btn"),
+  syncReunlockHint: $("sync-reunlock-hint"),
+  syncReunlockBtn: $("sync-reunlock-btn"),
+  syncTokenForm: $("sync-token-form"),
+  syncTokenInput: $("sync-token-input"),
+  syncTokenVisBtn: $("sync-token-vis-btn"),
+  syncError: $("sync-error"),
+  syncSaveTokenBtn: $("sync-save-token-btn"),
+  syncCopyLinkBtn: $("sync-copy-link-btn"),
+  syncClearTokenBtn: $("sync-clear-token-btn"),
+
+  confirmModal: $("confirm-modal"),
+  confirmTitle: $("confirm-title"),
+  confirmBody: $("confirm-body"),
+  confirmOkBtn: $("confirm-ok-btn"),
 };
 
 const state = {
@@ -133,6 +218,9 @@ const state = {
   tracks: [],
   trackById: new Map(),
   setlists: [],
+  userState: loadLocalUserState(),
+  sortPrefs: loadSortPrefs(),
+  libFilter: "all",
   blobMetaMap: new Map(),
   coverUrls: new Map(),
   coverHues: new Map(),
@@ -142,7 +230,7 @@ const state = {
   activeDocKind: "lyrics",
   viewId: VIEW_ALL,
   searchQuery: "",
-  context: { key: null, label: "", ids: [] },
+  context: { key: null, scopeId: VIEW_ALL, label: "", ids: [] },
   contexts: new Map(),
   isSeeking: false,
   isPlaying: false,
@@ -151,6 +239,22 @@ const state = {
   loadingTrackToken: 0,
   lastEngineState: null,
   batchBusy: false,
+
+  syncToken: "",
+  syncSha: null,
+  syncStatus: "idle",
+  syncLastAt: null,
+  syncError: "",
+  syncTimer: null,
+  syncInFlight: false,
+  pendingHashToken: null,
+
+  modalPlMode: "create",
+  modalPlId: null,
+  modalAtpTrackId: null,
+  modalPickPlId: null,
+  confirmAction: null,
+  dragTrackId: null,
 };
 
 const engine = new DualStemEngine();
@@ -175,6 +279,12 @@ function formatTotalDuration(sec) {
   const r = s % 60;
   if (h > 0) return `${h} u ${m} min`;
   return `${m} min ${r} sec`;
+}
+
+function formatSemitones(semi) {
+  const n = clampSemitones(semi);
+  if (n === 0) return "0";
+  return n > 0 ? `+${n} st` : `${n} st`;
 }
 
 function hueFor(str) {
@@ -259,8 +369,8 @@ function refreshCoverSlotsForTrack(trackId) {
       els.appShell.style.setProperty("--np-hue", String(hue));
     }
     if (!state.searchQuery.trim() && state.viewId !== VIEW_ALL) {
-      const sl = state.setlists.find((s) => s.id === state.viewId);
-      if (sl && sl.trackIds[0] === trackId) {
+      const col = getCollectionById(state.viewId);
+      if (col && col.trackIds[0] === trackId) {
         els.listView.style.setProperty("--hue", String(hue));
       }
     }
@@ -301,8 +411,8 @@ function trackCoverHtml(track) {
   return `<div class="cover" data-cover-id="${escapeHtml(track.id)}" style="--h:${hueFor(label)}">${escapeHtml(initials(label))}</div>`;
 }
 
-function setlistCoverHtml(setlist) {
-  const tracks = setlist.trackIds.map((id) => state.trackById.get(id)).filter(Boolean);
+function setlistCoverHtml(collection) {
+  const tracks = (collection.trackIds || []).map((id) => state.trackById.get(id)).filter(Boolean);
   if (tracks.length === 0) {
     return `<div class="cover empty"><svg class="ic"><use href="#i-list" /></svg></div>`;
   }
@@ -357,7 +467,7 @@ function rerenderPdfSoon(delay = 80) {
   rerenderTimer = setTimeout(() => pdfViewer.rerender(), delay);
 }
 
-/* ==================== Data ==================== */
+/* ==================== Data & Collections ==================== */
 function normalizePlaylist(playlist) {
   const tracks = Array.isArray(playlist?.tracks) ? playlist.tracks : [];
   state.tracks = tracks;
@@ -365,24 +475,34 @@ function normalizePlaylist(playlist) {
 
   const raw = Array.isArray(playlist?.setlists) ? playlist.setlists : [];
   const seen = new Set();
-  state.setlists = raw
-    .map((s, i) => {
-      let id = s.id || slugify(s.name) || `setlijst-${i + 1}`;
-      while (seen.has(id)) id = `${id}-${i}`;
-      seen.add(id);
-      return {
-        id,
-        name: s.name || `Setlijst ${i + 1}`,
-        description: s.description || "",
-        date: s.date || "",
-        trackIds: (Array.isArray(s.trackIds) ? s.trackIds : []).filter((tid) => state.trackById.has(tid)),
-      };
-    });
+  state.setlists = raw.map((s, i) => {
+    let id = s.id || slugify(s.name) || `setlijst-${i + 1}`;
+    while (seen.has(id)) id = `${id}-${i}`;
+    seen.add(id);
+    return {
+      id,
+      kind: "setlist",
+      name: s.name || `Setlijst ${i + 1}`,
+      description: s.description || "",
+      date: s.date || "",
+      trackIds: (Array.isArray(s.trackIds) ? s.trackIds : []).filter((tid) => state.trackById.has(tid)),
+    };
+  });
 }
 
-function unassignedTrackIds() {
-  const inSet = new Set(state.setlists.flatMap((s) => s.trackIds));
-  return state.tracks.filter((t) => !inSet.has(t.id)).map((t) => t.id);
+function getCollectionById(id) {
+  if (!id || id === VIEW_ALL) return null;
+  const sl = state.setlists.find((s) => s.id === id);
+  if (sl) return sl;
+  const pl = (state.userState.playlists || []).find((p) => p.id === id);
+  if (pl) {
+    return {
+      ...pl,
+      kind: "custom",
+      trackIds: (pl.trackIds || []).filter((tid) => state.trackById.has(tid)),
+    };
+  }
+  return null;
 }
 
 function sumDuration(ids) {
@@ -396,38 +516,65 @@ function offlineCount(ids) {
   }).length;
 }
 
-/** Sections shown in the main list for the current view (and their prev/next contexts). */
 function getViewSections() {
   const q = state.searchQuery.trim().toLowerCase();
   if (q) {
-    const ids = state.tracks
+    const sortPref = getSortForView(state.sortPrefs, VIEW_ALL, true);
+    const matching = state.tracks
       .filter((t) => (t.title || "").toLowerCase().includes(q) || (t.artist || "").toLowerCase().includes(q))
       .map((t) => t.id);
-    return [{ key: "search", title: null, label: "Zoekresultaten", ids }];
+    return [
+      {
+        key: "search",
+        scopeId: VIEW_ALL,
+        title: null,
+        label: "Zoekresultaten",
+        ids: sortTrackIds(matching, state.trackById, sortPref),
+        isCustomPlaylist: false,
+        canReorder: false,
+      },
+    ];
   }
 
   if (state.viewId !== VIEW_ALL) {
-    const sl = state.setlists.find((s) => s.id === state.viewId);
-    if (sl) return [{ key: `sl:${sl.id}`, title: null, label: sl.name, ids: sl.trackIds }];
+    const col = getCollectionById(state.viewId);
+    if (col) {
+      const sortPref = getSortForView(state.sortPrefs, col.id, false);
+      const ids = sortTrackIds(col.trackIds, state.trackById, sortPref);
+      return [
+        {
+          key: `col:${col.id}`,
+          scopeId: col.id,
+          title: null,
+          label: col.name,
+          ids,
+          isCustomPlaylist: col.kind === "custom",
+          canReorder: col.kind === "custom" && sortPref.field === "custom",
+        },
+      ];
+    }
   }
 
-  // "Alle nummers": grouped per setlijst
-  if (state.setlists.length === 0) {
-    return [{ key: "all", title: null, label: "Alle nummers", ids: state.tracks.map((t) => t.id) }];
-  }
-  const sections = state.setlists.map((sl) => ({
-    key: `all:${sl.id}`,
-    title: sl.name,
-    setlistId: sl.id,
-    label: sl.name,
-    ids: sl.trackIds,
-  }));
-  const rest = unassignedTrackIds();
-  if (rest.length) sections.push({ key: "all:none", title: "Zonder setlijst", label: "Zonder setlijst", ids: rest });
-  return sections;
+  const sortPref = getSortForView(state.sortPrefs, VIEW_ALL, false);
+  const allIds = sortTrackIds(
+    state.tracks.map((t) => t.id),
+    state.trackById,
+    sortPref
+  );
+  return [
+    {
+      key: "all",
+      scopeId: VIEW_ALL,
+      title: null,
+      label: "Alle nummers",
+      ids: allIds,
+      isCustomPlaylist: false,
+      canReorder: false,
+    },
+  ];
 }
 
-/* ==================== Network ==================== */
+/* ==================== Network & Cloud Sync ==================== */
 function updateConnectionBadge() {
   const online = navigator.onLine;
   els.connectionBadge.textContent = online ? "Online" : "Offline modus";
@@ -435,6 +582,162 @@ function updateConnectionBadge() {
   els.vaultNetworkHint.textContent = online
     ? "Verbonden — klaar om oefenlijst op te halen"
     : "Offline modus — gebruikt lokaal opgeslagen kluis";
+  updateSyncUi();
+}
+
+function updateSyncUi() {
+  const st = state.syncStatus;
+  let dotClass = "";
+  let text = "Cloud-sync gereed";
+  let icon = "#i-cloud";
+
+  if (!navigator.onLine) {
+    icon = "#i-cloud-off";
+    dotClass = isPendingSync() ? "is-pending" : "";
+    text = isPendingSync()
+      ? "Offline — wijzigingen wachten op internet"
+      : "Offline modus (lokale kopie actief)";
+  } else if (st === "syncing") {
+    dotClass = "is-syncing";
+    text = "Synchroniseren met cloud…";
+  } else if (st === "error") {
+    dotClass = "is-error";
+    text = state.syncError || "Synchronisatie mislukt";
+  } else if (st === "pending") {
+    dotClass = "is-pending";
+    text = "Lokale wijzigingen wachten op sync";
+  } else if (st === "readonly") {
+    dotClass = "";
+    text = state.syncToken
+      ? "Sync gereed"
+      : "Alleen lezen (voeg token toe om zelf te schrijven)";
+  } else if (st === "synced") {
+    dotClass = "is-synced";
+    text = state.syncToken
+      ? "Gesynchroniseerd (lezen & schrijven)"
+      : "Gesynchroniseerd (alleen lezen)";
+  }
+
+  if (els.syncBtnIcon) els.syncBtnIcon.setAttribute("href", icon);
+  if (els.syncDot) els.syncDot.className = `sync-dot${dotClass ? ` ${dotClass}` : ""}`;
+  if (els.syncBtn) els.syncBtn.title = `Cloud-synchronisatie: ${text}`;
+  if (els.syncStatusDotLg) els.syncStatusDotLg.className = `sync-dot-lg${dotClass ? ` ${dotClass}` : ""}`;
+  if (els.syncStatusText) els.syncStatusText.textContent = text;
+  if (els.syncLastTime) {
+    if (state.syncLastAt) {
+      const d = new Date(state.syncLastAt);
+      els.syncLastTime.textContent = `Laatst bijgewerkt: ${d.toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" })}`;
+    } else {
+      els.syncLastTime.textContent = state.syncToken
+        ? "Token ingesteld voor sytsedewitte-hub/band-oefenplayer-sync"
+        : "Leest automatisch gedeelde playlists & transposities";
+    }
+  }
+
+  const hasToken = Boolean(state.syncToken);
+  if (els.syncCopyLinkBtn) els.syncCopyLinkBtn.hidden = !hasToken;
+  if (els.syncClearTokenBtn) els.syncClearTokenBtn.hidden = !hasToken;
+  if (els.syncReunlockHint) {
+    els.syncReunlockHint.hidden = !(hasToken && state.cryptoKey && !canEncryptWithKey(state.cryptoKey));
+  }
+}
+
+async function syncWithCloud({ silent = true } = {}) {
+  if (!state.cryptoKey || state.syncInFlight) return;
+  state.syncInFlight = true;
+  state.syncStatus = "syncing";
+  state.syncError = "";
+  updateSyncUi();
+
+  try {
+    const remote = await pullRemoteState(state.cryptoKey, state.syncToken);
+    if (remote.sha) state.syncSha = remote.sha;
+
+    const { merged, localChanged, remoteNeedsPush } = mergeUserState(state.userState, remote.state);
+    if (localChanged) {
+      state.userState = saveLocalUserState(merged);
+      if (state.viewId !== VIEW_ALL && !getCollectionById(state.viewId)) {
+        state.viewId = VIEW_ALL;
+      }
+      renderTrackList();
+      if (state.activeTrackId) {
+        const activeSemi = getTranspose(state.userState, state.context.scopeId || VIEW_ALL, state.activeTrackId);
+        updateTransposeUi(activeSemi);
+        engine.setSemitones(activeSemi);
+      }
+    }
+
+    const shouldPush =
+      Boolean(state.syncToken) &&
+      navigator.onLine &&
+      (remoteNeedsPush || isPendingSync() || (remote.source === "remote-empty" && hasUserContent(state.userState)));
+
+    if (shouldPush) {
+      if (!canEncryptWithKey(state.cryptoKey)) {
+        state.syncStatus = "error";
+        state.syncError = "Ontgrendel één keer opnieuw om cloud-wijzigingen te versleutelen.";
+        updateSyncUi();
+        return;
+      }
+      const snapshotUpdatedAt = state.userState.updatedAt;
+      const pushed = await pushRemoteState(state.userState, state.cryptoKey, state.syncToken, state.syncSha);
+      state.syncSha = pushed.sha;
+      const post = mergeUserState(state.userState, pushed.state);
+      state.userState = saveLocalUserState(post.merged);
+      if (state.userState.updatedAt === snapshotUpdatedAt && !post.remoteNeedsPush) {
+        setPendingSync(false);
+        state.syncLastAt = new Date().toISOString();
+        state.syncStatus = "synced";
+      } else {
+        setPendingSync(true);
+        state.syncStatus = "pending";
+        clearTimeout(state.syncTimer);
+        state.syncTimer = setTimeout(() => {
+          syncWithCloud({ silent: true });
+        }, 1200);
+      }
+    } else if (remote.source === "offline-empty" || remote.source === "offline-cache") {
+      state.syncStatus = isPendingSync() ? "pending" : "synced";
+    } else if (state.syncToken) {
+      setPendingSync(false);
+      state.syncLastAt = new Date().toISOString();
+      state.syncStatus = "synced";
+    } else if (isPendingSync()) {
+      state.syncStatus = "readonly";
+      state.syncLastAt = new Date().toISOString();
+    } else {
+      state.syncLastAt = new Date().toISOString();
+      state.syncStatus = "synced";
+    }
+  } catch (err) {
+    console.warn("Cloud sync fout:", err);
+    state.syncStatus = "error";
+    state.syncError = err?.message || "Synchronisatie mislukt.";
+    if (!silent) setBanner(state.syncError, 4000);
+  } finally {
+    state.syncInFlight = false;
+    updateSyncUi();
+  }
+}
+
+function scheduleCloudPush() {
+  setPendingSync(true);
+  if (!state.syncToken) {
+    state.syncStatus = "readonly";
+    updateSyncUi();
+    return;
+  }
+  if (!navigator.onLine) {
+    state.syncStatus = "pending";
+    updateSyncUi();
+    return;
+  }
+  state.syncStatus = "pending";
+  updateSyncUi();
+  clearTimeout(state.syncTimer);
+  state.syncTimer = setTimeout(() => {
+    syncWithCloud({ silent: true });
+  }, 1200);
 }
 
 async function fetchVaultMeta() {
@@ -469,7 +772,7 @@ async function fetchEncryptedPlaylist() {
   throw new Error("Oefenlijst is niet bereikbaar. Open één keer met internet of sla tracks offline op.");
 }
 
-/* ==================== UI state ==================== */
+/* ==================== UI state & Modals ==================== */
 let bannerTimer = null;
 function setBanner(msg, autoHideMs = 0) {
   clearTimeout(bannerTimer);
@@ -481,6 +784,33 @@ function setBanner(msg, autoHideMs = 0) {
   els.audioStatusBanner.hidden = false;
   els.audioStatusBanner.textContent = msg;
   if (autoHideMs) bannerTimer = setTimeout(() => setBanner(""), autoHideMs);
+}
+
+function hasOpenModal() {
+  return Boolean(document.querySelector(".modal-backdrop:not([hidden])"));
+}
+
+function openModal(el) {
+  if (!el) return;
+  el.hidden = false;
+}
+
+function closeModal(el) {
+  if (!el) return;
+  el.hidden = true;
+}
+
+function closeAllModals() {
+  for (const m of document.querySelectorAll(".modal-backdrop")) m.hidden = true;
+}
+
+function openConfirmDialog({ title, body, okText = "Bevestigen", danger = false, onConfirm }) {
+  els.confirmTitle.textContent = title;
+  els.confirmBody.textContent = body;
+  els.confirmOkBtn.textContent = okText;
+  els.confirmOkBtn.classList.toggle("danger-btn", danger);
+  state.confirmAction = onConfirm;
+  openModal(els.confirmModal);
 }
 
 function setTransportEnabled(enabled) {
@@ -500,6 +830,7 @@ function setTransportEnabled(enabled) {
   ]) {
     b.disabled = !enabled;
   }
+  updateTransposeUi(engine.semitones);
   updateLoopButtons(state.lastEngineState);
   updatePrevNextButtons();
 }
@@ -541,23 +872,50 @@ function renderLibrary() {
   els.offlineSummary.textContent = `${off} / ${total} offline klaar`;
   els.offlineChip.textContent = `${off} offline`;
 
+  for (const chip of els.libraryFilterChips) {
+    chip.classList.toggle("is-active", chip.dataset.libFilter === state.libFilter);
+  }
+
   const ctxKey = state.context.key || "";
-  const items = [
-    {
+  const items = [];
+  if (state.libFilter === "all") {
+    items.push({
       id: VIEW_ALL,
       title: "Alle nummers",
       sub: `Bibliotheek • ${total} ${total === 1 ? "nummer" : "nummers"}`,
       cover: allSongsCoverHtml(),
-      isContext: ctxKey === "all" || ctxKey.startsWith("all:"),
-    },
-    ...state.setlists.map((sl) => ({
-      id: sl.id,
-      title: sl.name,
-      sub: `Setlijst • ${sl.trackIds.length} ${sl.trackIds.length === 1 ? "nummer" : "nummers"}`,
-      cover: setlistCoverHtml(sl),
-      isContext: ctxKey === `sl:${sl.id}`,
-    })),
-  ];
+      isContext: ctxKey === "all",
+    });
+  }
+  if (state.libFilter === "all" || state.libFilter === "setlists") {
+    for (const sl of state.setlists) {
+      items.push({
+        id: sl.id,
+        title: sl.name,
+        sub: `Setlijst • ${sl.trackIds.length} ${sl.trackIds.length === 1 ? "nummer" : "nummers"}`,
+        cover: setlistCoverHtml(sl),
+        isContext: ctxKey === `col:${sl.id}`,
+      });
+    }
+  }
+  if (state.libFilter === "all" || state.libFilter === "custom") {
+    for (const rawPl of state.userState.playlists || []) {
+      const pl = getCollectionById(rawPl.id);
+      if (!pl) continue;
+      items.push({
+        id: pl.id,
+        title: pl.name,
+        sub: `Eigen playlist • ${pl.trackIds.length} ${pl.trackIds.length === 1 ? "nummer" : "nummers"}`,
+        cover: setlistCoverHtml(pl),
+        isContext: ctxKey === `col:${pl.id}`,
+      });
+    }
+  }
+
+  if (items.length === 0) {
+    els.libraryList.innerHTML = `<li class="empty-row" style="padding:16px 10px;font-size:0.875rem;">Nog geen eigen playlists. Tik op + om er één te maken.</li>`;
+    return;
+  }
 
   els.libraryList.innerHTML = items
     .map((it) => {
@@ -577,6 +935,42 @@ function renderLibrary() {
     .join("");
 }
 
+function renderSortControls() {
+  const isSearching = Boolean(state.searchQuery.trim());
+  const viewId = isSearching ? VIEW_ALL : state.viewId;
+  const allowCustom = !isSearching && viewId !== VIEW_ALL;
+  const sortPref = getSortForView(state.sortPrefs, viewId, isSearching);
+
+  const opts = [];
+  if (allowCustom) opts.push({ value: "custom", label: "Eigen volgorde" });
+  opts.push({ value: "addedAt", label: "Datum toegevoegd" });
+  opts.push({ value: "title", label: "Titel" });
+  opts.push({ value: "artist", label: "Artiest" });
+
+  els.sortSelect.innerHTML = opts
+    .map((o) => `<option value="${o.value}">${o.label}</option>`)
+    .join("");
+  els.sortSelect.value = sortPref.field;
+
+  const isCustom = sortPref.field === "custom";
+  els.sortDirBtn.disabled = isCustom;
+  els.sortDirIcon.setAttribute("href", sortPref.dir === "desc" ? "#i-arrow-down" : "#i-arrow-up");
+  els.sortDirBtn.title = isCustom
+    ? "Sorteer op titel, artiest of datum om richting te wisselen"
+    : sortPref.dir === "desc"
+      ? "Aflopend (klik voor oplopend)"
+      : "Oplopend (klik voor aflopend)";
+
+  for (const btn of els.thSortBtns) {
+    const active = btn.dataset.sortField === sortPref.field;
+    btn.classList.toggle("is-sorted", active);
+    const arrow = btn.querySelector(".sort-arrow");
+    if (arrow) {
+      arrow.textContent = active ? (sortPref.dir === "desc" ? " ↓" : " ↑") : "";
+    }
+  }
+}
+
 function renderHero(sections) {
   const searching = Boolean(state.searchQuery.trim());
   const allIds = [...new Set(sections.flatMap((s) => s.ids))];
@@ -585,6 +979,7 @@ function renderHero(sections) {
   let title = "Alle nummers";
   let desc = "";
   let cover = allSongsCoverHtml();
+  let isCustom = false;
 
   if (searching) {
     hue = 200;
@@ -592,16 +987,18 @@ function renderHero(sections) {
     title = `“${state.searchQuery.trim()}”`;
     cover = searchCoverHtml();
   } else if (state.viewId !== VIEW_ALL) {
-    const sl = state.setlists.find((s) => s.id === state.viewId);
-    if (sl) {
-      hue = state.coverHues.get(sl.trackIds[0]) ?? hueFor(sl.name);
-      title = sl.name;
-      desc = [sl.description, sl.date].filter(Boolean).join(" • ");
-      cover = setlistCoverHtml(sl);
+    const col = getCollectionById(state.viewId);
+    if (col) {
+      hue = state.coverHues.get(col.trackIds[0]) ?? hueFor(col.name);
+      kind = col.kind === "custom" ? "Eigen playlist" : "Setlijst";
+      title = col.name;
+      desc = [col.description, col.date].filter(Boolean).join(" • ");
+      cover = setlistCoverHtml(col);
+      isCustom = col.kind === "custom";
     }
   } else {
     kind = "Bibliotheek";
-    desc = state.setlists.length ? "Alle nummers, geordend per setlijst" : "";
+    desc = "Alle nummers in de oefenplayer";
   }
 
   els.listView.style.setProperty("--hue", String(hue));
@@ -610,6 +1007,7 @@ function renderHero(sections) {
   els.heroTitle.textContent = title;
   els.heroDesc.textContent = desc;
   els.heroDesc.hidden = !desc;
+  els.customPlActions.hidden = !isCustom;
 
   const n = allIds.length;
   const off = offlineCount(allIds);
@@ -627,42 +1025,70 @@ function renderHero(sections) {
   updateHeroPlayIcon();
 }
 
-function trackRowHtml(track, index, sectionKey) {
+function trackRowHtml(track, index, section, totalInList) {
   const active = track.id === state.activeTrackId;
   const ready = isTrackOfflineReady(track, state.blobMetaMap);
+  const semi = getTranspose(state.userState, section.scopeId, track.id);
   const pills = [];
   if (track.isDemo) pills.push(`<span class="mini-pill is-demo">Kalibratie</span>`);
   if (track.lyricsPath) pills.push(`<span class="mini-pill">Tekst</span>`);
   if (track.chordsPath) pills.push(`<span class="mini-pill">Akkoorden</span>`);
 
+  const reorderBtns = section.canReorder
+    ? `<span class="drag-handle" title="Sleep om volgorde te wijzigen" aria-hidden="true"><svg class="ic ic-sm"><use href="#i-drag" /></svg></span>
+       <button type="button" class="row-action-btn" data-action="move-up" data-track-id="${escapeHtml(track.id)}" title="Omhoog" aria-label="Verplaats omhoog" ${index === 0 ? "disabled" : ""}><svg class="ic ic-sm"><use href="#i-chevron-up" /></svg></button>
+       <button type="button" class="row-action-btn" data-action="move-down" data-track-id="${escapeHtml(track.id)}" title="Omlaag" aria-label="Verplaats omlaag" ${index === totalInList - 1 ? "disabled" : ""}><svg class="ic ic-sm"><use href="#i-chevron-down" /></svg></button>`
+    : "";
+
+  const removeBtn = section.isCustomPlaylist
+    ? `<button type="button" class="row-action-btn remove-btn" data-action="remove-from-playlist" data-track-id="${escapeHtml(track.id)}" title="Verwijder uit playlist" aria-label="Verwijder uit playlist"><svg class="ic ic-sm"><use href="#i-close" /></svg></button>`
+    : "";
+
   return `<li class="track-row${active ? " is-active" : ""}${active && state.isPlaying ? " is-playing" : ""}" data-track-id="${escapeHtml(
     track.id
-  )}" role="option" aria-selected="${active}">
-    <button type="button" class="track-main" data-action="select" data-track-id="${escapeHtml(track.id)}" data-ctx="${escapeHtml(sectionKey)}">
+  )}" draggable="${section.canReorder ? "true" : "false"}" role="option" aria-selected="${active}">
+    <button type="button" class="track-main" data-action="select" data-track-id="${escapeHtml(track.id)}" data-ctx="${escapeHtml(section.key)}">
       <span class="tr-num"><span class="num">${index + 1}</span><svg class="ic"><use href="#i-play" /></svg><span class="eq"><i></i><i></i><i></i></span></span>
       ${trackCoverHtml(track)}
       <span class="tr-text">
         <span class="tr-title">${escapeHtml(track.title)}</span>
         <span class="tr-artist">${
           ready ? `<span class="offline-dot" title="Offline beschikbaar"><svg class="ic"><use href="#i-downloaded" /></svg></span>` : ""
-        }${escapeHtml(track.artist || "Onbekende artiest")}</span>
+        }<span class="tr-artist-name">${escapeHtml(track.artist || "Onbekende artiest")}</span>${
+          semi !== 0 ? `<span class="transpose-pill" title="Getransponeerd">${escapeHtml(formatSemitones(semi))}</span>` : ""
+        }</span>
       </span>
       <span class="tr-docs">${pills.join("")}</span>
+      <span class="tr-added">${escapeHtml(formatAddedDate(track.addedAt))}</span>
       <span class="tr-dur">${formatTime(track.durationSec)}</span>
     </button>
-    <button type="button" class="track-offline-btn${ready ? " is-done" : ""}" data-action="offline" data-track-id="${escapeHtml(
-      track.id
-    )}" title="${ready ? "Offline opgeslagen" : "Sla nummer offline op"}" aria-label="${ready ? "Offline opgeslagen" : "Sla nummer offline op"}">
-      <svg class="ic"><use href="${ready ? "#i-downloaded" : "#i-download"}" /></svg>
-    </button>
+    <div class="row-actions">
+      ${reorderBtns}
+      <button type="button" class="row-action-btn" data-action="add-to-playlist" data-track-id="${escapeHtml(track.id)}" title="Toevoegen aan playlist" aria-label="Toevoegen aan playlist"><svg class="ic ic-sm"><use href="#i-playlist-add" /></svg></button>
+      ${removeBtn}
+      <button type="button" class="track-offline-btn${ready ? " is-done" : ""}" data-action="offline" data-track-id="${escapeHtml(
+        track.id
+      )}" title="${ready ? "Offline opgeslagen" : "Sla nummer offline op"}" aria-label="${ready ? "Offline opgeslagen" : "Sla nummer offline op"}">
+        <svg class="ic"><use href="${ready ? "#i-downloaded" : "#i-download"}" /></svg>
+      </button>
+    </div>
   </li>`;
 }
 
 function renderTrackList() {
   const sections = getViewSections();
-  state.contexts = new Map(sections.map((s) => [s.key, { key: s.key, label: s.label, ids: s.ids }]));
+  state.contexts = new Map(
+    sections.map((s) => [s.key, { key: s.key, scopeId: s.scopeId, label: s.label, ids: s.ids }])
+  );
   renderHero(sections);
+  renderSortControls();
   renderLibrary();
+
+  const primary = sections[0];
+  if (els.trackTable) {
+    els.trackTable.classList.toggle("is-custom-pl", Boolean(primary?.isCustomPlaylist && !primary?.canReorder));
+    els.trackTable.classList.toggle("is-custom-editable", Boolean(primary?.canReorder));
+  }
 
   const total = sections.reduce((acc, s) => acc + s.ids.length, 0);
   if (total === 0) {
@@ -670,7 +1096,9 @@ function renderTrackList() {
       ? "Geen nummers gevonden."
       : state.tracks.length === 0
         ? "Nog geen nummers in deze oefenlijst."
-        : "Deze setlijst is nog leeg.";
+        : primary?.isCustomPlaylist
+          ? "Deze playlist is nog leeg. Gebruik '+ Nummers' of het playlist-icoon bij een nummer om toe te voegen."
+          : "Deze lijst is nog leeg.";
     els.trackList.innerHTML = `<li class="empty-row">${escapeHtml(msg)}</li>`;
     renderQueue();
     return;
@@ -678,20 +1106,9 @@ function renderTrackList() {
 
   const html = [];
   for (const section of sections) {
-    if (section.title) {
-      const titleHtml = section.setlistId
-        ? `<button type="button" data-action="open-setlist" data-view-id="${escapeHtml(section.setlistId)}">${escapeHtml(section.title)}</button>`
-        : escapeHtml(section.title);
-      html.push(`<li class="section-row" role="presentation">
-        <span class="section-row-title">${titleHtml}</span>
-        <span class="meta-small">${section.ids.length} ${section.ids.length === 1 ? "nummer" : "nummers"} • ${escapeHtml(
-          formatTotalDuration(sumDuration(section.ids))
-        )}</span>
-      </li>`);
-    }
     section.ids.forEach((id, i) => {
       const t = state.trackById.get(id);
-      if (t) html.push(trackRowHtml(t, i, section.key));
+      if (t) html.push(trackRowHtml(t, i, section, section.ids.length));
     });
   }
   els.trackList.innerHTML = html.join("");
@@ -706,7 +1123,7 @@ function renderNowPlaying() {
   els.pbTitle.textContent = track ? track.title : "Geen nummer";
   els.pbArtist.textContent = track ? track.artist || "Onbekende artiest" : "—";
   els.npTitle.textContent = track ? track.title : "Geen nummer";
-  els.npArtist.textContent = track ? track.artist || "Onbekende artiest" : "Kies een nummer uit een setlijst";
+  els.npArtist.textContent = track ? track.artist || "Onbekende artiest" : "Kies een nummer uit een lijst";
   els.pbOffline.hidden = !(track && isTrackOfflineReady(track, state.blobMetaMap));
   els.appShell.style.setProperty(
     "--np-hue",
@@ -776,6 +1193,26 @@ function updateLoopButtons(detail) {
   els.pbLoopBtn.setAttribute("aria-pressed", String(Boolean(d.loopEnabled && hasLoop)));
 }
 
+function updateTransposeUi(semi) {
+  const val = clampSemitones(semi);
+  if (els.transposeReadout) {
+    els.transposeReadout.textContent = formatSemitones(val);
+    els.transposeReadout.classList.toggle("is-shifted", val !== 0);
+  }
+  const ready = state.transportReady && Boolean(state.activeTrackId);
+  if (els.transposeDownBtn) els.transposeDownBtn.disabled = !ready || val <= TRANSPOSE_MIN;
+  if (els.transposeUpBtn) els.transposeUpBtn.disabled = !ready || val >= TRANSPOSE_MAX;
+  if (els.transposeResetBtn) els.transposeResetBtn.disabled = !ready || val === 0;
+  if (els.transposeContextHint) {
+    const desc =
+      val === 0
+        ? "Originele toonsoort"
+        : `${val > 0 ? "+" : ""}${val} halve ${Math.abs(val) === 1 ? "toon" : "tonen"}`;
+    const scope = state.context.label || "Alle nummers";
+    els.transposeContextHint.textContent = `${desc} • opgeslagen voor ${scope}`;
+  }
+}
+
 /* ==================== Track loading ==================== */
 async function loadActivePdfForTrack(track, preferredKind) {
   const hasLyrics = Boolean(track.lyricsPath);
@@ -805,20 +1242,19 @@ function resolveContext(trackId, ctxKey) {
   if (ctxKey && state.contexts.has(ctxKey)) return state.contexts.get(ctxKey);
   if (state.context.ids?.includes(trackId)) return state.context;
   for (const ctx of state.contexts.values()) if (ctx.ids.includes(trackId)) return ctx;
-  return { key: "all", label: "Alle nummers", ids: state.tracks.map((t) => t.id) };
+  return { key: "all", scopeId: VIEW_ALL, label: "Alle nummers", ids: state.tracks.map((t) => t.id) };
 }
 
-/**
- * Load a track (decrypt both stems + PDF).
- * opts.openLyrics: switch to lyrics view (default true)
- * opts.autoplay: try to start playback after loading
- */
 async function selectTrack(trackId, ctxKey = null, opts = {}) {
   const { openLyrics: showLyrics = true, autoplay = false } = opts;
   const track = state.trackById.get(trackId);
   if (!track) return;
 
   state.context = resolveContext(trackId, ctxKey);
+  const semi = getTranspose(state.userState, state.context.scopeId || VIEW_ALL, track.id);
+  await engine.setSemitones(semi);
+  updateTransposeUi(semi);
+
   const token = ++state.loadingTrackToken;
   state.activeTrackId = track.id;
   renderTrackList();
@@ -941,13 +1377,14 @@ function syncTransportUi(detail) {
     btn.classList.toggle("is-active", Number(btn.dataset.rate) === Number(detail.playbackRate));
   }
 
+  updateTransposeUi(detail.semitones);
   if (playingChanged) updatePlayingIndicators();
   updatePrevNextButtons();
 }
 
-/* ==================== Views ==================== */
+/* ==================== Views & Modals ==================== */
 function setView(viewId) {
-  const exists = viewId === VIEW_ALL || state.setlists.some((s) => s.id === viewId);
+  const exists = viewId === VIEW_ALL || Boolean(getCollectionById(viewId));
   state.viewId = exists ? viewId : VIEW_ALL;
   localStorage.setItem(VIEW_STORAGE_KEY, state.viewId);
   if (state.searchQuery) {
@@ -962,8 +1399,136 @@ function setView(viewId) {
 
 function defaultViewId() {
   const saved = localStorage.getItem(VIEW_STORAGE_KEY);
-  if (saved && (saved === VIEW_ALL || state.setlists.some((s) => s.id === saved))) return saved;
-  return state.setlists[0]?.id || VIEW_ALL;
+  if (saved && (saved === VIEW_ALL || Boolean(getCollectionById(saved)))) return saved;
+  return VIEW_ALL;
+}
+
+function syncPlayingContextAfterListChange(scopeId) {
+  const sections = getViewSections();
+  state.contexts = new Map(
+    sections.map((s) => [s.key, { key: s.key, scopeId: s.scopeId, label: s.label, ids: s.ids }])
+  );
+  for (const ctx of state.contexts.values()) {
+    if (ctx.scopeId === scopeId && state.context.key === ctx.key) {
+      state.context = ctx;
+      renderQueue();
+      updatePrevNextButtons();
+    }
+  }
+}
+
+function openCreatePlaylistModal() {
+  state.modalPlMode = "create";
+  state.modalPlId = null;
+  els.plModalTitle.textContent = "Nieuwe playlist";
+  els.plNameInput.value = "";
+  els.plDescInput.value = "";
+  openModal(els.playlistModal);
+  setTimeout(() => els.plNameInput.focus(), 40);
+}
+
+function openEditPlaylistModal(playlistId) {
+  const pl = (state.userState.playlists || []).find((p) => p.id === playlistId);
+  if (!pl) return;
+  state.modalPlMode = "edit";
+  state.modalPlId = pl.id;
+  els.plModalTitle.textContent = "Playlist bewerken";
+  els.plNameInput.value = pl.name;
+  els.plDescInput.value = pl.description || "";
+  openModal(els.playlistModal);
+  setTimeout(() => els.plNameInput.focus(), 40);
+}
+
+function renderAddToPlaylistList() {
+  const trackId = state.modalAtpTrackId;
+  const playlists = state.userState.playlists || [];
+  if (playlists.length === 0) {
+    els.atpList.innerHTML = `<li class="empty-row" style="padding:12px 4px;font-size:0.875rem;">Nog geen eigen playlists. Maak hieronder direct een nieuwe playlist.</li>`;
+    return;
+  }
+  els.atpList.innerHTML = playlists
+    .map((pl) => {
+      const checked = pl.trackIds.includes(trackId);
+      const col = getCollectionById(pl.id) || pl;
+      return `<li>
+        <label class="check-row">
+          <input type="checkbox" data-atp-pl-id="${escapeHtml(pl.id)}" ${checked ? "checked" : ""} />
+          ${setlistCoverHtml(col)}
+          <span class="check-row-text">
+            <span class="check-row-title">${escapeHtml(pl.name)}</span>
+            <span class="check-row-sub">${col.trackIds.length} ${col.trackIds.length === 1 ? "nummer" : "nummers"}</span>
+          </span>
+        </label>
+      </li>`;
+    })
+    .join("");
+}
+
+function openAddToPlaylistModal(trackId) {
+  const track = state.trackById.get(trackId);
+  if (!track) return;
+  state.modalAtpTrackId = trackId;
+  els.atpTrackLabel.textContent = `${track.title} — ${track.artist || "Onbekende artiest"}`;
+  els.atpNewName.value = "";
+  renderAddToPlaylistList();
+  openModal(els.addToPlaylistModal);
+}
+
+function renderPickTracksList() {
+  const pl = (state.userState.playlists || []).find((p) => p.id === state.modalPickPlId);
+  if (!pl) return;
+  const q = els.pickSearchInput.value.trim().toLowerCase();
+  const sortedIds = sortTrackIds(
+    state.tracks.map((t) => t.id),
+    state.trackById,
+    { field: "title", dir: "asc" }
+  );
+  const filtered = sortedIds.filter((id) => {
+    const t = state.trackById.get(id);
+    if (!t) return false;
+    if (!q) return true;
+    return (t.title || "").toLowerCase().includes(q) || (t.artist || "").toLowerCase().includes(q);
+  });
+  if (filtered.length === 0) {
+    els.pickTracksList.innerHTML = `<li class="empty-row" style="padding:12px 4px;font-size:0.875rem;">Geen nummers gevonden.</li>`;
+    return;
+  }
+  els.pickTracksList.innerHTML = filtered
+    .map((id) => {
+      const t = state.trackById.get(id);
+      const checked = pl.trackIds.includes(id);
+      return `<li>
+        <label class="check-row">
+          <input type="checkbox" data-pick-track-id="${escapeHtml(id)}" ${checked ? "checked" : ""} />
+          ${trackCoverHtml(t)}
+          <span class="check-row-text">
+            <span class="check-row-title">${escapeHtml(t.title)}</span>
+            <span class="check-row-sub">${escapeHtml(t.artist || "Onbekende artiest")}</span>
+          </span>
+        </label>
+      </li>`;
+    })
+    .join("");
+}
+
+function openPickTracksModal(playlistId) {
+  const pl = (state.userState.playlists || []).find((p) => p.id === playlistId);
+  if (!pl) return;
+  state.modalPickPlId = pl.id;
+  els.pickModalTitle.textContent = `Nummers voor “${pl.name}”`;
+  els.pickSearchInput.value = "";
+  renderPickTracksList();
+  openModal(els.pickTracksModal);
+  setTimeout(() => els.pickSearchInput.focus(), 40);
+}
+
+function openSyncModal() {
+  els.syncError.hidden = true;
+  els.syncTokenInput.value = state.syncToken || "";
+  els.syncTokenInput.type = "password";
+  els.syncTokenVisBtn.textContent = "Toon";
+  updateSyncUi();
+  openModal(els.syncModal);
 }
 
 async function downloadIdsOffline(ids) {
@@ -1005,7 +1570,10 @@ async function openUnlockedApp(cryptoKey, playlist) {
   state.cryptoKey = cryptoKey;
   state.playlist = playlist;
   normalizePlaylist(playlist);
+  state.userState = loadLocalUserState();
+  state.syncToken = await loadSyncToken().catch(() => "");
   await refreshBlobMeta();
+
   els.vaultScreen.hidden = true;
   els.appShell.hidden = false;
 
@@ -1016,6 +1584,7 @@ async function openUnlockedApp(cryptoKey, playlist) {
   setMobileTab(isMobileLayout() ? "setlist" : "library");
   renderTrackList();
   renderNowPlaying();
+  updateSyncUi();
   for (const s of document.querySelectorAll(".sp-slider")) paintSlider(s);
 
   const firstSection = getViewSections().find((s) => s.ids.length);
@@ -1023,6 +1592,32 @@ async function openUnlockedApp(cryptoKey, playlist) {
     await selectTrack(firstSection.ids[0], firstSection.key, { openLyrics: false });
   } else {
     pdfViewer.clear("De oefenlijst is nog leeg. Stuur een nummer via de chat om te starten!");
+  }
+
+  // Trigger background cloud sync (merges remote playlists & transpositions)
+  syncWithCloud({ silent: true });
+
+  // Handle pairing link if opened with #sync-token=...
+  if (state.pendingHashToken) {
+    const token = state.pendingHashToken;
+    state.pendingHashToken = null;
+    openConfirmDialog({
+      title: "Apparaat koppelen voor cloud-sync",
+      body: "Wil je de GitHub sync-token uit de koppel-link opslaan op dit apparaat? Daarmee synchroniseer je eigen playlists en transposities naar al je apparaten.",
+      okText: "Token opslaan",
+      onConfirm: async () => {
+        try {
+          await validateSyncToken(token);
+          await saveSyncToken(token);
+          state.syncToken = token;
+          updateSyncUi();
+          await syncWithCloud({ silent: false });
+          setBanner("Apparaat gekoppeld en gesynchroniseerd!", 3000);
+        } catch (err) {
+          setBanner(`Koppelen mislukt: ${err.message}`, 4500);
+        }
+      },
+    });
   }
 }
 
@@ -1057,9 +1652,37 @@ async function unlockWithPassphrase(passphrase, remember) {
   }
 }
 
+async function lockVault() {
+  engine.stop();
+  pdfViewer.clear();
+  for (const url of state.coverUrls.values()) URL.revokeObjectURL(url);
+  state.coverUrls.clear();
+  state.coverHues.clear();
+  state.coverLoading.clear();
+  state.coverFailed.clear();
+  closeAllModals();
+  await clearAuthKey();
+  state.cryptoKey = null;
+  state.activeTrackId = null;
+  els.vaultPassphrase.value = "";
+  els.appShell.hidden = true;
+  els.vaultScreen.hidden = false;
+}
+
 async function bootstrap() {
+  if (window.location.hash && window.location.hash.startsWith("#sync-token=")) {
+    const raw = decodeURIComponent(window.location.hash.slice("#sync-token=".length)).trim();
+    if (raw) state.pendingHashToken = raw;
+    history.replaceState(null, "", window.location.pathname + window.location.search);
+  }
+
   updateConnectionBadge();
-  window.addEventListener("online", updateConnectionBadge);
+  window.addEventListener("online", () => {
+    updateConnectionBadge();
+    if (state.cryptoKey && (isPendingSync() || state.syncToken)) {
+      syncWithCloud({ silent: true });
+    }
+  });
   window.addEventListener("offline", updateConnectionBadge);
 
   if ("serviceWorker" in navigator && document.documentElement.dataset.noSw === undefined) {
@@ -1099,21 +1722,7 @@ els.vaultForm.addEventListener("submit", async (e) => {
   await unlockWithPassphrase(els.vaultPassphrase.value.trim(), els.rememberDevice.checked);
 });
 
-els.lockAppBtn.addEventListener("click", async () => {
-  engine.stop();
-  pdfViewer.clear();
-  for (const url of state.coverUrls.values()) URL.revokeObjectURL(url);
-  state.coverUrls.clear();
-  state.coverHues.clear();
-  state.coverLoading.clear();
-  state.coverFailed.clear();
-  await clearAuthKey();
-  state.cryptoKey = null;
-  state.activeTrackId = null;
-  els.vaultPassphrase.value = "";
-  els.appShell.hidden = true;
-  els.vaultScreen.hidden = false;
-});
+els.lockAppBtn.addEventListener("click", lockVault);
 
 els.stageModeBtn.addEventListener("click", () => {
   const next = els.stageModeBtn.getAttribute("aria-pressed") !== "true";
@@ -1129,6 +1738,15 @@ els.stageModeBtn.addEventListener("click", () => {
 });
 
 els.homeBtn.addEventListener("click", () => setView(VIEW_ALL));
+els.syncBtn.addEventListener("click", openSyncModal);
+els.newPlaylistBtn.addEventListener("click", openCreatePlaylistModal);
+
+for (const chip of els.libraryFilterChips) {
+  chip.addEventListener("click", () => {
+    state.libFilter = chip.dataset.libFilter || "all";
+    renderLibrary();
+  });
+}
 
 for (const btn of els.mobileTabs) {
   btn.addEventListener("click", () => {
@@ -1142,25 +1760,143 @@ els.libraryList.addEventListener("click", (e) => {
   if (btn) setView(btn.dataset.viewId);
 });
 
+/* Custom playlist header actions */
+els.plAddTracksBtn.addEventListener("click", () => {
+  if (state.viewId !== VIEW_ALL) openPickTracksModal(state.viewId);
+});
+
+els.plEditBtn.addEventListener("click", () => {
+  if (state.viewId !== VIEW_ALL) openEditPlaylistModal(state.viewId);
+});
+
+els.plDeleteBtn.addEventListener("click", () => {
+  const col = getCollectionById(state.viewId);
+  if (!col || col.kind !== "custom") return;
+  openConfirmDialog({
+    title: `Playlist “${col.name}” verwijderen?`,
+    body: "De playlist wordt verwijderd, maar alle nummers blijven gewoon bewaard in Alle nummers.",
+    okText: "Verwijderen",
+    danger: true,
+    onConfirm: () => {
+      if (deletePlaylist(state.userState, col.id)) {
+        state.userState = saveLocalUserState(state.userState);
+        scheduleCloudPush();
+        setView(VIEW_ALL);
+        setBanner(`Playlist “${col.name}” verwijderd.`, 2500);
+      }
+    },
+  });
+});
+
+/* Sorting */
+function applySortPref(field, dir) {
+  const isSearching = Boolean(state.searchQuery.trim());
+  const viewId = isSearching ? VIEW_ALL : state.viewId;
+  saveSortPref(state.sortPrefs, viewId, isSearching, { field, dir });
+  renderTrackList();
+  const activeSec = getViewSections()[0];
+  if (activeSec && state.context.key === activeSec.key) {
+    state.context = state.contexts.get(activeSec.key) || state.context;
+    renderQueue();
+    updatePrevNextButtons();
+  }
+}
+
+els.sortSelect.addEventListener("change", () => {
+  const field = els.sortSelect.value;
+  const dir = field === "addedAt" ? "desc" : "asc";
+  applySortPref(field, dir);
+});
+
+els.sortDirBtn.addEventListener("click", () => {
+  const isSearching = Boolean(state.searchQuery.trim());
+  const viewId = isSearching ? VIEW_ALL : state.viewId;
+  const cur = getSortForView(state.sortPrefs, viewId, isSearching);
+  if (cur.field === "custom") return;
+  applySortPref(cur.field, cur.dir === "desc" ? "asc" : "desc");
+});
+
+for (const btn of els.thSortBtns) {
+  btn.addEventListener("click", () => {
+    const field = btn.dataset.sortField;
+    const isSearching = Boolean(state.searchQuery.trim());
+    const viewId = isSearching ? VIEW_ALL : state.viewId;
+    const cur = getSortForView(state.sortPrefs, viewId, isSearching);
+    let nextDir = field === "addedAt" ? "desc" : "asc";
+    if (cur.field === field) {
+      nextDir = cur.dir === "desc" ? "asc" : "desc";
+    }
+    applySortPref(field, nextDir);
+  });
+}
+
+/* Track list actions */
 els.trackList.addEventListener("click", async (e) => {
   const btn = e.target.closest("[data-action]");
   if (!btn) return;
   const action = btn.dataset.action;
 
-  if (action === "open-setlist") {
-    setView(btn.dataset.viewId);
-    return;
-  }
-
   if (action === "select") {
     const id = btn.dataset.trackId;
     const clickedPlayIcon = Boolean(e.target.closest(".tr-num"));
     if (id === state.activeTrackId && state.transportReady) {
+      if (btn.dataset.ctx && btn.dataset.ctx !== state.context.key) {
+        state.context = resolveContext(id, btn.dataset.ctx);
+        const track = state.trackById.get(id);
+        if (track) {
+          els.activeTrackMeta.textContent = `${track.artist || "Onbekend"} • ${formatTime(track.durationSec)}${
+            track.isDemo ? " • Systeemtest" : ""
+          }${state.context.label ? ` • ${state.context.label}` : ""}`;
+        }
+        const semi = getTranspose(state.userState, state.context.scopeId || VIEW_ALL, id);
+        await engine.setSemitones(semi);
+        updateTransposeUi(semi);
+        renderLibrary();
+        renderQueue();
+        updatePrevNextButtons();
+      }
       if (clickedPlayIcon) await engine.togglePlay();
       else openLyrics();
       return;
     }
     await selectTrack(id, btn.dataset.ctx, { openLyrics: !clickedPlayIcon, autoplay: clickedPlayIcon });
+    return;
+  }
+
+  if (action === "add-to-playlist") {
+    openAddToPlaylistModal(btn.dataset.trackId);
+    return;
+  }
+
+  if (action === "remove-from-playlist") {
+    const plId = state.viewId;
+    const tid = btn.dataset.trackId;
+    if (removeTrackFromPlaylist(state.userState, plId, tid)) {
+      state.userState = saveLocalUserState(state.userState);
+      renderTrackList();
+      syncPlayingContextAfterListChange(plId);
+      scheduleCloudPush();
+    }
+    return;
+  }
+
+  if (action === "move-up" || action === "move-down") {
+    const plId = state.viewId;
+    const pl = (state.userState.playlists || []).find((p) => p.id === plId);
+    if (!pl) return;
+    const visibleIds = pl.trackIds.filter((id) => state.trackById.has(id));
+    const visIdx = visibleIds.indexOf(btn.dataset.trackId);
+    if (visIdx < 0) return;
+    const targetVisIdx = action === "move-up" ? visIdx - 1 : visIdx + 1;
+    if (targetVisIdx < 0 || targetVisIdx >= visibleIds.length) return;
+    const fromIdx = pl.trackIds.indexOf(visibleIds[visIdx]);
+    const toIdx = pl.trackIds.indexOf(visibleIds[targetVisIdx]);
+    if (moveTrackInPlaylist(state.userState, plId, fromIdx, toIdx)) {
+      state.userState = saveLocalUserState(state.userState);
+      renderTrackList();
+      syncPlayingContextAfterListChange(plId);
+      scheduleCloudPush();
+    }
     return;
   }
 
@@ -1179,6 +1915,77 @@ els.trackList.addEventListener("click", async (e) => {
       btn.classList.remove("is-busy");
       btn.disabled = false;
     }
+  }
+});
+
+/* Desktop drag-and-drop reorder inside custom playlists */
+els.trackList.addEventListener("dragstart", (e) => {
+  const row = e.target.closest(".track-row[draggable='true']");
+  if (!row) return;
+  state.dragTrackId = row.dataset.trackId;
+  row.classList.add("is-dragging");
+  if (e.dataTransfer) {
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", state.dragTrackId || "");
+  }
+});
+
+els.trackList.addEventListener("dragover", (e) => {
+  if (!state.dragTrackId) return;
+  const row = e.target.closest(".track-row[draggable='true']");
+  if (!row || row.dataset.trackId === state.dragTrackId) return;
+  e.preventDefault();
+  for (const r of els.trackList.querySelectorAll(".is-drag-over-top, .is-drag-over-bottom")) {
+    if (r !== row) r.classList.remove("is-drag-over-top", "is-drag-over-bottom");
+  }
+  const rect = row.getBoundingClientRect();
+  const topHalf = e.clientY < rect.top + rect.height / 2;
+  row.classList.toggle("is-drag-over-top", topHalf);
+  row.classList.toggle("is-drag-over-bottom", !topHalf);
+});
+
+els.trackList.addEventListener("dragleave", (e) => {
+  const row = e.target.closest(".track-row");
+  if (row && !row.contains(e.relatedTarget)) {
+    row.classList.remove("is-drag-over-top", "is-drag-over-bottom");
+  }
+});
+
+els.trackList.addEventListener("drop", (e) => {
+  if (!state.dragTrackId) return;
+  e.preventDefault();
+  const targetRow = e.target.closest(".track-row[draggable='true']");
+  const dragId = state.dragTrackId;
+  state.dragTrackId = null;
+  for (const r of els.trackList.querySelectorAll(".track-row")) {
+    r.classList.remove("is-dragging", "is-drag-over-top", "is-drag-over-bottom");
+  }
+  if (!targetRow || targetRow.dataset.trackId === dragId) return;
+
+  const plId = state.viewId;
+  const pl = (state.userState.playlists || []).find((p) => p.id === plId);
+  if (!pl) return;
+  const fromIdx = pl.trackIds.indexOf(dragId);
+  let toIdx = pl.trackIds.indexOf(targetRow.dataset.trackId);
+  if (fromIdx < 0 || toIdx < 0) return;
+
+  const rect = targetRow.getBoundingClientRect();
+  const insertBefore = e.clientY < rect.top + rect.height / 2;
+  if (fromIdx < toIdx && insertBefore) toIdx -= 1;
+  if (fromIdx > toIdx && !insertBefore) toIdx += 1;
+
+  if (moveTrackInPlaylist(state.userState, plId, fromIdx, toIdx)) {
+    state.userState = saveLocalUserState(state.userState);
+    renderTrackList();
+    syncPlayingContextAfterListChange(plId);
+    scheduleCloudPush();
+  }
+});
+
+els.trackList.addEventListener("dragend", () => {
+  state.dragTrackId = null;
+  for (const r of els.trackList.querySelectorAll(".track-row")) {
+    r.classList.remove("is-dragging", "is-drag-over-top", "is-drag-over-bottom");
   }
 });
 
@@ -1266,6 +2073,9 @@ engine.addEventListener("statechange", (e) => syncTransportUi(e.detail));
 engine.addEventListener("timeupdate", (e) => {
   if (!state.isSeeking) updateSeekUi(e.detail.currentTime, e.detail.duration);
 });
+engine.addEventListener("warning", (e) => {
+  if (e.detail) setBanner(e.detail, 4500);
+});
 
 els.playPauseBtn.addEventListener("click", () => engine.togglePlay());
 els.mPlayBtn.addEventListener("click", () => engine.togglePlay());
@@ -1305,6 +2115,23 @@ for (const btn of els.tempoBtns) {
   });
 }
 
+async function adjustTranspose(deltaOrReset) {
+  if (!state.activeTrackId || !state.transportReady) return;
+  const scopeId = state.context.scopeId || VIEW_ALL;
+  const cur = getTranspose(state.userState, scopeId, state.activeTrackId);
+  const next = deltaOrReset === 0 ? 0 : clampSemitones(cur + deltaOrReset);
+  setTranspose(state.userState, scopeId, state.activeTrackId, next);
+  state.userState = saveLocalUserState(state.userState);
+  updateTransposeUi(next);
+  renderTrackList();
+  await engine.setSemitones(next);
+  scheduleCloudPush();
+}
+
+els.transposeDownBtn?.addEventListener("click", () => adjustTranspose(-1));
+els.transposeUpBtn?.addEventListener("click", () => adjustTranspose(1));
+els.transposeResetBtn?.addEventListener("click", () => adjustTranspose(0));
+
 els.pbVocalToggleBtn?.addEventListener("click", toggleVocalZeroHundred);
 els.pbVocalIconBtn?.addEventListener("click", toggleVocalZeroHundred);
 
@@ -1337,10 +2164,164 @@ if (els.backingSlider) {
   }
 }
 
+/* Modal events */
+document.addEventListener("click", (e) => {
+  const closeBtn = e.target.closest("[data-close-modal]");
+  if (closeBtn) {
+    closeModal($(closeBtn.dataset.closeModal));
+    return;
+  }
+  if (e.target.classList?.contains("modal-backdrop")) {
+    closeModal(e.target);
+  }
+});
+
+els.plForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const name = els.plNameInput.value.trim();
+  if (!name) return;
+  const description = els.plDescInput.value.trim();
+
+  if (state.modalPlMode === "create") {
+    const created = createPlaylist(state.userState, { name, description });
+    state.userState = saveLocalUserState(state.userState);
+    state.libFilter = "all";
+    closeModal(els.playlistModal);
+    setView(created.id);
+    scheduleCloudPush();
+    setBanner(`Playlist “${created.name}” aangemaakt.`, 2200);
+  } else if (state.modalPlId) {
+    const updated = updatePlaylist(state.userState, state.modalPlId, { name, description });
+    state.userState = saveLocalUserState(state.userState);
+    closeModal(els.playlistModal);
+    renderTrackList();
+    if (updated) setBanner(`Playlist “${updated.name}” opgeslagen.`, 2200);
+    scheduleCloudPush();
+  }
+});
+
+els.atpList.addEventListener("change", (e) => {
+  const cb = e.target.closest("[data-atp-pl-id]");
+  if (!cb || !state.modalAtpTrackId) return;
+  const plId = cb.dataset.atpPlId;
+  const tid = state.modalAtpTrackId;
+  if (cb.checked) addTrackToPlaylist(state.userState, plId, tid);
+  else removeTrackFromPlaylist(state.userState, plId, tid);
+  state.userState = saveLocalUserState(state.userState);
+  renderAddToPlaylistList();
+  renderTrackList();
+  syncPlayingContextAfterListChange(plId);
+  scheduleCloudPush();
+});
+
+els.atpQuickForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const name = els.atpNewName.value.trim();
+  if (!name || !state.modalAtpTrackId) return;
+  createPlaylist(state.userState, { name, trackIds: [state.modalAtpTrackId] });
+  state.userState = saveLocalUserState(state.userState);
+  els.atpNewName.value = "";
+  renderAddToPlaylistList();
+  renderLibrary();
+  scheduleCloudPush();
+});
+
+els.pickSearchInput.addEventListener("input", renderPickTracksList);
+
+els.pickTracksList.addEventListener("change", (e) => {
+  const cb = e.target.closest("[data-pick-track-id]");
+  if (!cb || !state.modalPickPlId) return;
+  const plId = state.modalPickPlId;
+  const tid = cb.dataset.pickTrackId;
+  if (cb.checked) addTrackToPlaylist(state.userState, plId, tid);
+  else removeTrackFromPlaylist(state.userState, plId, tid);
+  state.userState = saveLocalUserState(state.userState);
+  renderTrackList();
+  syncPlayingContextAfterListChange(plId);
+  scheduleCloudPush();
+});
+
+els.syncNowBtn.addEventListener("click", () => {
+  syncWithCloud({ silent: false });
+});
+
+els.syncReunlockBtn.addEventListener("click", () => {
+  lockVault();
+});
+
+els.syncTokenVisBtn.addEventListener("click", () => {
+  const isPass = els.syncTokenInput.type === "password";
+  els.syncTokenInput.type = isPass ? "text" : "password";
+  els.syncTokenVisBtn.textContent = isPass ? "Verberg" : "Toon";
+});
+
+els.syncTokenForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  els.syncError.hidden = true;
+  const token = els.syncTokenInput.value.trim();
+  if (!token) {
+    els.syncError.textContent = "Vul een GitHub-token in.";
+    els.syncError.hidden = false;
+    return;
+  }
+  els.syncSaveTokenBtn.disabled = true;
+  els.syncSaveTokenBtn.textContent = "Controleren…";
+  try {
+    await validateSyncToken(token);
+    await saveSyncToken(token);
+    state.syncToken = token;
+    updateSyncUi();
+    await syncWithCloud({ silent: false });
+    if (state.syncStatus !== "error") {
+      closeModal(els.syncModal);
+      setBanner("Cloud-sync ingesteld en bijgewerkt!", 2500);
+    }
+  } catch (err) {
+    els.syncError.textContent = err.message || "Token kon niet worden opgeslagen.";
+    els.syncError.hidden = false;
+  } finally {
+    els.syncSaveTokenBtn.disabled = false;
+    els.syncSaveTokenBtn.textContent = "Opslaan & testen";
+  }
+});
+
+els.syncCopyLinkBtn.addEventListener("click", async () => {
+  if (!state.syncToken) return;
+  const base = window.location.origin + window.location.pathname;
+  const link = `${base}#sync-token=${encodeURIComponent(state.syncToken)}`;
+  try {
+    await navigator.clipboard.writeText(link);
+    setBanner("Koppel-link gekopieerd! Open die eenmalig op je iPad of telefoon.", 3500);
+  } catch {
+    prompt("Kopieer deze koppel-link naar je andere apparaat:", link);
+  }
+});
+
+els.syncClearTokenBtn.addEventListener("click", async () => {
+  await clearSyncToken();
+  state.syncToken = "";
+  els.syncTokenInput.value = "";
+  state.syncStatus = isPendingSync() ? "readonly" : "synced";
+  updateSyncUi();
+  setBanner("Sync-token verwijderd van dit apparaat.", 2500);
+});
+
+els.confirmOkBtn.addEventListener("click", async () => {
+  const fn = state.confirmAction;
+  state.confirmAction = null;
+  closeModal(els.confirmModal);
+  if (fn) await fn();
+});
+
 window.addEventListener("keydown", (e) => {
   if (els.appShell.hidden) return;
+  if (e.key === "Escape" && hasOpenModal()) {
+    closeAllModals();
+    return;
+  }
+  if (hasOpenModal()) return;
   const tag = document.activeElement?.tagName;
-  if (tag === "INPUT" || tag === "TEXTAREA") {
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
     if (e.key === "Escape" && document.activeElement === els.trackSearch) {
       els.trackSearch.value = "";
       state.searchQuery = "";

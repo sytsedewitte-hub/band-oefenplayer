@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="description" content="Privé Band Oefenplayer met 0–100% zang-hulplijn, setlijsten, gekoppelde lyrics-PDF's en offline-modus." />
+  <meta name="description" content="Privé Band Oefenplayer met 0–100% zang-hulplijn, transponeren, eigen playlists, gekoppelde lyrics-PDF's en offline-modus." />
   <meta name="theme-color" content="#000000" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -40,9 +40,23 @@
     <symbol id="i-lock" viewBox="0 0 24 24"><path d="M18 8h-1V6A5 5 0 0 0 7 6v2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10a2 2 0 0 0-2-2zm-6 9a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm3.1-9H8.9V6a3.1 3.1 0 0 1 6.2 0v2z"/></symbol>
     <symbol id="i-stage" viewBox="0 0 24 24"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></symbol>
     <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></symbol>
+    <symbol id="i-chevron-up" viewBox="0 0 24 24"><path d="M7.41 15.41 12 10.83l4.59 4.58L18 14l-6-6-6 6z"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></symbol>
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.39 5.39 0 0 1-4.4 2.26 5.4 5.4 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/></symbol>
     <symbol id="i-vocal" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></symbol>
+    <symbol id="i-sort" viewBox="0 0 24 24"><path d="M3 18h6v-2H3v2zM3 6v2h18V6H3zm0 7h12v-2H3v2z"/></symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 4l-6 6h4v10h4V10h4z"/></symbol>
+    <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 20l6-6h-4V4h-4v10H6z"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zm17.71-10.21a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14a6 6 0 0 0 6 6h13a5 5 0 0 0 .35-9.96z"/></symbol>
+    <symbol id="i-cloud-off" viewBox="0 0 24 24"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4c-1.48 0-2.85.43-4.01 1.17l1.46 1.46A5.48 5.48 0 0 1 12 6c2.64 0 4.86 1.86 5.39 4.35l.33 1.56 1.6.11A3 3 0 0 1 22 15c0 1.2-.7 2.23-1.71 2.71l1.44 1.44A5 5 0 0 0 19.35 10.04zM3 5.27l2.75 2.74A6 6 0 0 0 6 20h11.73l2 2 1.27-1.27L4.27 4 3 5.27zm4.73 4.73l8 8H6a4 4 0 0 1-.4-7.98l2.13-.02z"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></symbol>
+    <symbol id="i-playlist-add" viewBox="0 0 24 24"><path d="M14 10H2v2h12v-2zm0-4H2v2h12V6zm4 8v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zM2 16h8v-2H2v2z"/></symbol>
+    <symbol id="i-drag" viewBox="0 0 24 24"><path d="M11 18c0 1.1-.9 2-2 2s-2-.9-2-2 .9-2 2-2 2 .9 2 2zm-2-8c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0-6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm6 4c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M17.65 6.35A7.958 7.958 0 0 0 12 4a8 8 0 1 0 7.45 10.92h-2.13A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></symbol>
   </svg>
 
   <!-- Vault Unlock Screen -->
@@ -115,6 +129,10 @@
 
       <div class="top-actions">
         <span id="connection-badge" class="status-badge" title="Verbindingsstatus">Online</span>
+        <button type="button" id="sync-btn" class="round-icon-btn sync-btn" title="Cloud-synchronisatie" aria-label="Cloud-synchronisatie">
+          <svg class="ic"><use id="sync-btn-icon" href="#i-cloud" /></svg>
+          <span id="sync-dot" class="sync-dot" aria-hidden="true"></span>
+        </button>
         <button type="button" id="stage-mode-btn" class="top-pill-btn" aria-pressed="false" title="Verberg zijpanelen voor maximaal scherm op iPad/podium">
           <svg class="ic"><use href="#i-stage" /></svg><span class="btn-text">Podium-modus</span>
         </button>
@@ -124,21 +142,28 @@
       </div>
     </header>
 
-    <!-- Left: Library (setlists) -->
+    <!-- Left: Library (setlists & custom playlists) -->
     <aside id="sidebar-panel" class="panel library-panel" aria-label="Bibliotheek">
       <div class="library-header">
         <div class="library-title">
           <svg class="ic"><use href="#i-library" /></svg>
           <span>Jouw bibliotheek</span>
         </div>
-        <span id="mobile-track-count" class="library-count" title="Aantal nummers">0</span>
+        <div class="library-header-actions">
+          <span id="mobile-track-count" class="library-count" title="Aantal nummers">0</span>
+          <button type="button" id="new-playlist-btn" class="round-icon-btn small lib-add-btn" title="Nieuwe playlist maken" aria-label="Nieuwe playlist maken">
+            <svg class="ic ic-sm"><use href="#i-plus" /></svg>
+          </button>
+        </div>
       </div>
-      <div class="chip-row">
-        <span class="chip is-active">Setlijsten</span>
+      <div class="chip-row" id="library-filter-chips">
+        <button type="button" class="chip is-active" data-lib-filter="all">Alles</button>
+        <button type="button" class="chip" data-lib-filter="setlists">Setlijsten</button>
+        <button type="button" class="chip" data-lib-filter="custom">Eigen</button>
         <span id="offline-chip" class="chip chip-static">0 offline</span>
       </div>
 
-      <ul id="library-list" class="library-list" aria-label="Setlijsten"></ul>
+      <ul id="library-list" class="library-list" aria-label="Setlijsten en playlists"></ul>
 
       <div class="library-footer">
         <span id="offline-summary" class="meta-small">0 offline beschikbaar</span>
@@ -163,28 +188,57 @@
         </div>
 
         <div class="action-bar">
-          <button type="button" id="hero-play-btn" class="big-play-btn" title="Speel deze setlijst" aria-label="Speel setlijst">
-            <svg class="ic"><use id="hero-play-icon" href="#i-play" /></svg>
-          </button>
-          <button type="button" id="download-all-offline-btn" class="action-icon-btn" title="Deze lijst offline opslaan" aria-label="Lijst offline opslaan">
-            <svg class="ic"><use id="download-all-icon" href="#i-download" /></svg>
-          </button>
-          <div id="batch-progress-wrap" class="batch-progress-wrap" hidden>
-            <div class="batch-progress-track">
-              <div id="batch-progress-fill" class="batch-progress-fill"></div>
+          <div class="action-bar-left">
+            <button type="button" id="hero-play-btn" class="big-play-btn" title="Speel deze lijst" aria-label="Speel lijst">
+              <svg class="ic"><use id="hero-play-icon" href="#i-play" /></svg>
+            </button>
+            <button type="button" id="download-all-offline-btn" class="action-icon-btn" title="Deze lijst offline opslaan" aria-label="Lijst offline opslaan">
+              <svg class="ic"><use id="download-all-icon" href="#i-download" /></svg>
+            </button>
+            <div id="batch-progress-wrap" class="batch-progress-wrap" hidden>
+              <div class="batch-progress-track">
+                <div id="batch-progress-fill" class="batch-progress-fill"></div>
+              </div>
+              <span id="batch-progress-text" class="meta-small">0 / 0</span>
             </div>
-            <span id="batch-progress-text" class="meta-small">0 / 0</span>
+            <span id="download-all-hint" class="action-hint">Offline opslaan</span>
+
+            <div id="custom-pl-actions" class="pl-actions" hidden>
+              <button type="button" id="pl-add-tracks-btn" class="ctrl-btn" title="Nummers toevoegen aan deze playlist">
+                <svg class="ic ic-sm"><use href="#i-plus" /></svg><span>Nummers</span>
+              </button>
+              <button type="button" id="pl-edit-btn" class="ctrl-btn" title="Naam of beschrijving aanpassen">
+                <svg class="ic ic-sm"><use href="#i-edit" /></svg><span>Bewerken</span>
+              </button>
+              <button type="button" id="pl-delete-btn" class="ctrl-btn danger-btn" title="Playlist verwijderen" aria-label="Playlist verwijderen">
+                <svg class="ic ic-sm"><use href="#i-trash" /></svg>
+              </button>
+            </div>
           </div>
-          <span id="download-all-hint" class="action-hint">Offline opslaan</span>
+
+          <div class="sort-bar" aria-label="Sortering">
+            <label class="sort-control" title="Sorteer lijst">
+              <svg class="ic ic-sm"><use href="#i-sort" /></svg>
+              <select id="sort-select" class="sort-select" aria-label="Sorteren op"></select>
+            </label>
+            <button type="button" id="sort-dir-btn" class="sort-dir-btn" title="Sorteerrichting omkeren" aria-label="Sorteerrichting omkeren">
+              <svg class="ic ic-sm"><use id="sort-dir-icon" href="#i-arrow-down" /></svg>
+            </button>
+          </div>
         </div>
 
         <div class="track-table">
           <div class="track-table-head" aria-hidden="true">
             <span class="col-num">#</span>
-            <span class="col-title">Titel</span>
+            <span class="col-title-group">
+              <button type="button" class="th-sort-btn" data-sort-field="title">Titel<span class="sort-arrow"></span></button>
+              <span class="th-sep">/</span>
+              <button type="button" class="th-sort-btn" data-sort-field="artist">Artiest<span class="sort-arrow"></span></button>
+            </span>
             <span class="col-docs">Documenten</span>
+            <button type="button" class="th-sort-btn col-added" data-sort-field="addedAt">Toegevoegd<span class="sort-arrow"></span></button>
             <span class="col-dur"><svg class="ic ic-sm"><use href="#i-clock" /></svg></span>
-            <span class="col-off"></span>
+            <span class="col-actions"></span>
           </div>
           <ul id="track-list" class="track-list" role="listbox" aria-label="Nummers"></ul>
         </div>
@@ -198,7 +252,7 @@
           </button>
           <div class="track-heading">
             <div id="active-track-title" class="active-title">Kies een nummer</div>
-            <div id="active-track-meta" class="active-meta">Selecteer een nummer uit een setlijst</div>
+            <div id="active-track-meta" class="active-meta">Selecteer een nummer uit een lijst</div>
           </div>
 
           <div class="pdf-controls">
@@ -244,7 +298,7 @@
           <div id="np-cover" class="np-cover"></div>
           <div class="np-text">
             <div id="np-title" class="np-title">Geen nummer</div>
-            <div id="np-artist" class="np-artist">Kies een nummer uit een setlijst</div>
+            <div id="np-artist" class="np-artist">Kies een nummer uit een lijst</div>
           </div>
         </div>
 
@@ -310,6 +364,19 @@
           </div>
         </div>
 
+        <div class="mixer-card transpose-card">
+          <div class="fader-header">
+            <span class="fader-label">Transponeren</span>
+            <span id="transpose-readout" class="pct-readout transpose-readout">0</span>
+          </div>
+          <div class="transpose-controls" aria-label="Transponeren in halve tonen">
+            <button type="button" id="transpose-down-btn" class="chip-btn transpose-step-btn" title="Halve toon lager" aria-label="Halve toon lager" disabled>−1</button>
+            <button type="button" id="transpose-reset-btn" class="chip-btn transpose-reset-btn" title="Terug naar originele toonsoort" disabled>Origineel</button>
+            <button type="button" id="transpose-up-btn" class="chip-btn transpose-step-btn" title="Halve toon hoger" aria-label="Halve toon hoger" disabled>+1</button>
+          </div>
+          <span id="transpose-context-hint" class="meta-small">Originele toonsoort • opgeslagen per lijst</span>
+        </div>
+
         <div class="mixer-card">
           <div class="fader-header"><span class="fader-label">A-B Loop</span></div>
           <div class="loop-group" aria-label="A-B Loop">
@@ -322,7 +389,7 @@
 
         <div class="mixer-card queue-card">
           <div class="fader-header">
-            <span class="fader-label">Volgende in setlijst</span>
+            <span class="fader-label">Volgende in lijst</span>
             <span id="queue-context" class="meta-small"></span>
           </div>
           <ul id="queue-list" class="queue-list"></ul>
@@ -392,7 +459,7 @@
         <button type="button" id="pb-loop-btn" class="player-icon-btn small" aria-pressed="false" title="A-B Loop aan/uit (stel A en B in via de mixer)" aria-label="A-B Loop" disabled>
           <svg class="ic"><use href="#i-repeat" /></svg>
         </button>
-        <button type="button" id="mixer-toggle-btn" class="player-icon-btn small" aria-pressed="false" title="Mixer: zang-hulplijn, tempo & loop" aria-label="Mixer">
+        <button type="button" id="mixer-toggle-btn" class="player-icon-btn small" aria-pressed="false" title="Mixer: zang-hulplijn, transponeren, tempo & loop" aria-label="Mixer">
           <svg class="ic"><use href="#i-tune" /></svg>
         </button>
         <div class="pb-vocal" title="Zang-hulplijn (M = aan/uit)">
@@ -410,7 +477,7 @@
         <svg class="ic"><use href="#i-library" /></svg><span>Bibliotheek</span>
       </button>
       <button type="button" id="tab-setlist-btn" class="mobile-tab" data-tab="setlist">
-        <svg class="ic"><use href="#i-list" /></svg><span>Setlijst</span>
+        <svg class="ic"><use href="#i-list" /></svg><span>Lijst</span>
       </button>
       <button type="button" id="tab-stage-btn" class="mobile-tab" data-tab="stage">
         <svg class="ic"><use href="#i-mic" /></svg><span>Tekst</span>
@@ -419,6 +486,156 @@
         <svg class="ic"><use href="#i-tune" /></svg><span>Mixer</span>
       </button>
     </nav>
+  </div>
+
+  <!-- Modal 1: Create / Edit custom playlist -->
+  <div id="playlist-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="pl-modal-title" hidden>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="pl-modal-title" class="modal-title">Nieuwe playlist</h2>
+        <button type="button" class="round-icon-btn small modal-close" data-close-modal="playlist-modal" aria-label="Sluiten">
+          <svg class="ic ic-sm"><use href="#i-close" /></svg>
+        </button>
+      </div>
+      <form id="pl-form" class="modal-body modal-form">
+        <label class="field-label" for="pl-name-input">Naam</label>
+        <input id="pl-name-input" type="text" class="modal-input" placeholder="Bijv. Repetitie Zaterdag" maxlength="80" required />
+        <label class="field-label" for="pl-desc-input">Beschrijving (optioneel)</label>
+        <input id="pl-desc-input" type="text" class="modal-input" placeholder="Bijv. Akoestische set of oefenfocus" maxlength="140" />
+        <div class="modal-footer">
+          <button type="button" class="ctrl-btn" data-close-modal="playlist-modal">Annuleren</button>
+          <button type="submit" id="pl-modal-save" class="green-pill-btn modal-primary-btn">Opslaan</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal 2: Add one track to custom playlists -->
+  <div id="add-to-playlist-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="atp-modal-title" hidden>
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="atp-modal-title" class="modal-title">Toevoegen aan playlist</h2>
+          <p id="atp-track-label" class="modal-sub"></p>
+        </div>
+        <button type="button" class="round-icon-btn small modal-close" data-close-modal="add-to-playlist-modal" aria-label="Sluiten">
+          <svg class="ic ic-sm"><use href="#i-close" /></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <ul id="atp-list" class="modal-check-list"></ul>
+        <form id="atp-quick-form" class="quick-create-row">
+          <input id="atp-new-name" type="text" class="modal-input" placeholder="Nieuwe playlist naam…" maxlength="80" />
+          <button type="submit" class="ctrl-btn">+ Maken</button>
+        </form>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="atp-done-btn" class="green-pill-btn modal-primary-btn" data-close-modal="add-to-playlist-modal">Klaar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 3: Pick tracks for custom playlist -->
+  <div id="pick-tracks-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="pick-modal-title" hidden>
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <h2 id="pick-modal-title" class="modal-title">Nummers toevoegen</h2>
+        <button type="button" class="round-icon-btn small modal-close" data-close-modal="pick-tracks-modal" aria-label="Sluiten">
+          <svg class="ic ic-sm"><use href="#i-close" /></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <input id="pick-search-input" type="search" class="modal-input" placeholder="Filter op titel of artiest…" aria-label="Filter nummers" />
+        <ul id="pick-tracks-list" class="modal-check-list pick-list"></ul>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="pick-done-btn" class="green-pill-btn modal-primary-btn" data-close-modal="pick-tracks-modal">Klaar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 4: Cloud Sync Settings -->
+  <div id="sync-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="sync-modal-title" hidden>
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <h2 id="sync-modal-title" class="modal-title">Cloud-synchronisatie</h2>
+        <button type="button" class="round-icon-btn small modal-close" data-close-modal="sync-modal" aria-label="Sluiten">
+          <svg class="ic ic-sm"><use href="#i-close" /></svg>
+        </button>
+      </div>
+      <div class="modal-body sync-modal-body">
+        <div class="sync-status-card">
+          <div>
+            <div class="sync-status-row">
+              <span id="sync-status-dot-lg" class="sync-dot-lg"></span>
+              <strong id="sync-status-text">Controleren…</strong>
+            </div>
+            <div id="sync-last-time" class="meta-small">Nog niet gesynchroniseerd</div>
+          </div>
+          <button type="button" id="sync-now-btn" class="ctrl-btn">
+            <svg class="ic ic-sm"><use href="#i-refresh" /></svg><span>Nu synchroniseren</span>
+          </button>
+        </div>
+
+        <div id="sync-reunlock-hint" class="sync-warning-box" hidden>
+          <p>Dit apparaat gebruikt nog een oudere sessiesleutel. Ontgrendel één keer opnieuw met de band-toegangscode om cloud-wijzigingen te versleutelen.</p>
+          <button type="button" id="sync-reunlock-btn" class="ctrl-btn">Nu opnieuw ontgrendelen</button>
+        </div>
+
+        <p class="sync-explain">
+          Eigen playlists en transposities worden versleuteld opgeslagen in <code>sytsedewitte-hub/band-oefenplayer-sync</code>.
+          Bandleden met de band-toegangscode lezen wijzigingen automatisch mee. Om op dit apparaat wijzigingen naar de cloud op te slaan, vul je eenmaal je beperkte GitHub-token in (<code>Contents: Read and write</code> op alleen <code>band-oefenplayer-sync</code>).
+        </p>
+
+        <a
+          class="sync-help-link"
+          href="https://github.com/settings/personal-access-tokens/new"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Nieuwe GitHub Fine-Grained Token aanmaken ↗
+        </a>
+
+        <form id="sync-token-form" class="modal-form">
+          <label class="field-label" for="sync-token-input">GitHub Sync-token (alleen voor schrijfrechten)</label>
+          <div class="passphrase-row">
+            <input
+              id="sync-token-input"
+              type="password"
+              class="modal-input modal-input-pass"
+              placeholder="github_pat_…"
+              autocomplete="off"
+            />
+            <button type="button" id="sync-token-vis-btn" class="pass-vis-btn">Toon</button>
+          </div>
+          <p id="sync-error" class="vault-error" role="alert" hidden></p>
+          <div class="sync-btn-row">
+            <button type="submit" id="sync-save-token-btn" class="green-pill-btn modal-primary-btn">Opslaan &amp; testen</button>
+            <button type="button" id="sync-copy-link-btn" class="ctrl-btn" hidden>Koppel-link kopiëren</button>
+            <button type="button" id="sync-clear-token-btn" class="ctrl-btn danger-btn" hidden>Token wissen</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 5: Reusable Confirm Dialog -->
+  <div id="confirm-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="confirm-title" hidden>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="confirm-title" class="modal-title">Bevestigen</h2>
+        <button type="button" class="round-icon-btn small modal-close" data-close-modal="confirm-modal" aria-label="Sluiten">
+          <svg class="ic ic-sm"><use href="#i-close" /></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p id="confirm-body" class="confirm-body"></p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="confirm-cancel-btn" class="ctrl-btn" data-close-modal="confirm-modal">Annuleren</button>
+        <button type="button" id="confirm-ok-btn" class="green-pill-btn modal-primary-btn">Bevestigen</button>
+      </div>
+    </div>
   </div>
 
   <script type="module" src="./js/app.js"></script>

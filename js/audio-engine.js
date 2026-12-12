@@ -1,3 +1,13 @@
+import SignalsmithStretch from "../vendor/SignalsmithStretch.mjs";
+
+SignalsmithStretch.moduleUrl = new URL("../vendor/SignalsmithStretch.mjs", import.meta.url).href;
+
+const STRETCH_CONFIG = {
+  blockMs: 120,
+  intervalMs: 30,
+  splitComputation: true,
+};
+
 export class DualStemEngine extends EventTarget {
   constructor() {
     super();
@@ -8,11 +18,21 @@ export class DualStemEngine extends EventTarget {
     this.vocSource = null;
     this.instGainNode = null;
     this.vocGainNode = null;
+    this.mixBus = null;
+    this.outputGainNode = null;
+
+    this.stretchNode = null;
+    this._stretchInitPromise = null;
+    this._stretchConnected = false;
+    this._stretchFailed = false;
+    this._routingToken = 0;
+    this._playToken = 0;
 
     this.duration = 0;
     this.offset = 0;
     this.isPlaying = false;
     this.playbackRate = 1.0;
+    this.semitones = 0;
     this.instGainPct = 100;
     this.vocGainPct = 0;
 
@@ -39,12 +59,132 @@ export class DualStemEngine extends EventTarget {
       this.ctx = new AudioCtx();
       this.instGainNode = this.ctx.createGain();
       this.vocGainNode = this.ctx.createGain();
+      this.mixBus = this.ctx.createGain();
+      this.outputGainNode = this.ctx.createGain();
+
+      // Force true stereo 2-channel bus so SignalsmithStretch never receives mono or silent extra channels
+      this.mixBus.channelCount = 2;
+      this.mixBus.channelCountMode = "explicit";
+      this.mixBus.channelInterpretation = "speakers";
+
       this.instGainNode.gain.value = this.instGainPct / 100;
       this.vocGainNode.gain.value = this.vocGainPct / 100;
-      this.instGainNode.connect(this.ctx.destination);
-      this.vocGainNode.connect(this.ctx.destination);
+      this.mixBus.gain.value = 1;
+      this.outputGainNode.gain.value = 1;
+
+      this.instGainNode.connect(this.mixBus);
+      this.vocGainNode.connect(this.mixBus);
+      this.mixBus.connect(this.outputGainNode);
+      this.outputGainNode.connect(this.ctx.destination);
     }
     return this.ctx;
+  }
+
+  _needsStretch() {
+    if (this._stretchFailed) return false;
+    return this.semitones !== 0 || Math.abs(this.playbackRate - 1.0) > 1e-4;
+  }
+
+  _effectiveSemitones() {
+    const tempoComp = this.playbackRate > 0 ? -12 * Math.log2(this.playbackRate) : 0;
+    return this.semitones + tempoComp;
+  }
+
+  async _ensureStretchNode() {
+    if (this.stretchNode) return this.stretchNode;
+    if (this._stretchFailed || !this.ctx?.audioWorklet) {
+      if (!this._stretchFailed) {
+        this._stretchFailed = true;
+        this.dispatchEvent(
+          new CustomEvent("warning", { detail: "Transponeren wordt niet ondersteund door deze browser." })
+        );
+      }
+      return null;
+    }
+
+    if (!this._stretchInitPromise) {
+      this._stretchInitPromise = (async () => {
+        try {
+          const node = await SignalsmithStretch(this.ctx, {
+            numberOfInputs: 1,
+            numberOfOutputs: 1,
+            outputChannelCount: [2],
+          });
+          node.onprocessorerror = (err) => {
+            console.warn("SignalsmithStretch processorerror:", err);
+          };
+          await node.configure(STRETCH_CONFIG);
+          this.stretchNode = node;
+          return node;
+        } catch (err) {
+          console.warn("SignalsmithStretch initialisatie mislukt:", err);
+          this._stretchFailed = true;
+          this.dispatchEvent(
+            new CustomEvent("warning", { detail: "Transponeren kon niet worden geladen; originele audio blijft actief." })
+          );
+          return null;
+        } finally {
+          this._stretchInitPromise = null;
+        }
+      })();
+    }
+    return this._stretchInitPromise;
+  }
+
+  async _applyRouting({ resetStretch = false, activate = this.isPlaying } = {}) {
+    if (!this.ctx || !this.mixBus || !this.outputGainNode) return;
+    const tok = ++this._routingToken;
+
+    if (this._needsStretch()) {
+      const node = await this._ensureStretchNode();
+      if (tok !== this._routingToken || !node || !this._needsStretch()) return;
+
+      if (!this._stretchConnected) {
+        try {
+          this.mixBus.disconnect(this.outputGainNode);
+        } catch {
+          // Ignore if already disconnected
+        }
+        this.mixBus.connect(node);
+        node.connect(this.outputGainNode);
+        this._stretchConnected = true;
+      }
+
+      if (resetStretch) {
+        await node.configure(STRETCH_CONFIG);
+        if (tok !== this._routingToken || !this._stretchConnected) return;
+      }
+
+      if (activate) {
+        await node.schedule({
+          active: true,
+          semitones: this._effectiveSemitones(),
+          tonalityHz: 8000,
+        });
+      } else {
+        await node.stop();
+      }
+    } else if (this._stretchConnected) {
+      try {
+        this.mixBus.disconnect(this.stretchNode);
+      } catch {
+        // Ignore
+      }
+      try {
+        this.stretchNode.disconnect(this.outputGainNode);
+      } catch {
+        // Ignore
+      }
+      this.mixBus.connect(this.outputGainNode);
+      this._stretchConnected = false;
+      if (this.stretchNode) {
+        try {
+          await this.stretchNode.stop();
+        } catch {
+          // Ignore
+        }
+      }
+    }
   }
 
   async _acquireWakeLock() {
@@ -144,15 +284,20 @@ export class DualStemEngine extends EventTarget {
 
   async play() {
     if (!this.instBuffer || !this.vocBuffer) return;
+    const playTok = ++this._playToken;
     const ctx = this._ensureContext();
     if (ctx.state === "suspended") {
       await ctx.resume();
     }
+    if (playTok !== this._playToken) return;
+
     if (this.offset >= this.duration - 0.05) {
       this.offset = 0;
     }
 
     this._stopSourcesOnly();
+    await this._applyRouting({ resetStretch: true, activate: true });
+    if (playTok !== this._playToken) return;
 
     const instSrc = ctx.createBufferSource();
     const vocSrc = ctx.createBufferSource();
@@ -176,14 +321,27 @@ export class DualStemEngine extends EventTarget {
     const startAt = ctx.currentTime + 0.02;
     const startOffset = Math.max(0, Math.min(this.offset, Math.max(0, this.duration - 0.02)));
 
+    this.outputGainNode.gain.cancelScheduledValues(ctx.currentTime);
+    this.outputGainNode.gain.setValueAtTime(0, ctx.currentTime);
+    this.outputGainNode.gain.setValueAtTime(0, startAt);
+    this.outputGainNode.gain.linearRampToValueAtTime(1, startAt + 0.015);
+
     instSrc.onended = () => {
       if (this._suppressEnded || this._isLoopValid() || !this.isPlaying) return;
       const cur = this.getCurrentTime();
       if (cur >= this.duration - 0.12) {
+        const endTok = this._playToken;
         this.isPlaying = false;
         this.offset = this.duration;
         this._stopSourcesOnly();
         this._releaseWakeLock();
+        if (this._stretchConnected && this.stretchNode) {
+          setTimeout(() => {
+            if (!this.isPlaying && this._stretchConnected && this.stretchNode && this._playToken === endTok) {
+              this.stretchNode.stop().catch(() => {});
+            }
+          }, 180);
+        }
         this._emitState();
         this.dispatchEvent(new CustomEvent("ended"));
       }
@@ -202,16 +360,34 @@ export class DualStemEngine extends EventTarget {
   }
 
   pause() {
+    this._playToken += 1;
+    this._routingToken += 1;
     if (!this.isPlaying) return;
     this._syncOffsetNow();
+    if (this.ctx && this.outputGainNode) {
+      this.outputGainNode.gain.cancelScheduledValues(this.ctx.currentTime);
+      this.outputGainNode.gain.setTargetAtTime(0, this.ctx.currentTime, 0.004);
+    }
     this._stopSourcesOnly();
+    if (this._stretchConnected && this.stretchNode) {
+      this.stretchNode.stop().catch(() => {});
+    }
     this.isPlaying = false;
     this._releaseWakeLock();
     this._emitState();
   }
 
   stop() {
+    this._playToken += 1;
+    this._routingToken += 1;
+    if (this.ctx && this.outputGainNode) {
+      this.outputGainNode.gain.cancelScheduledValues(this.ctx.currentTime);
+      this.outputGainNode.gain.setTargetAtTime(0, this.ctx.currentTime, 0.004);
+    }
     this._stopSourcesOnly();
+    if (this._stretchConnected && this.stretchNode) {
+      this.stretchNode.stop().catch(() => {});
+    }
     this.isPlaying = false;
     this.offset = 0;
     this._releaseWakeLock();
@@ -267,7 +443,23 @@ export class DualStemEngine extends EventTarget {
       this.instSource.playbackRate.setValueAtTime(nextRate, this.ctx.currentTime);
       this.vocSource.playbackRate.setValueAtTime(nextRate, this.ctx.currentTime);
     }
+    if (this.isPlaying) {
+      this._applyRouting({ resetStretch: false, activate: true });
+    } else if (this._stretchConnected && !this._needsStretch()) {
+      this._applyRouting({ resetStretch: false, activate: false });
+    }
     this._emitState();
+  }
+
+  async setSemitones(semitones) {
+    const next = Math.max(-12, Math.min(12, Math.round(Number(semitones) || 0)));
+    this.semitones = next;
+    this._emitState();
+    if (this.isPlaying) {
+      await this._applyRouting({ resetStretch: false, activate: true });
+    } else if (this._stretchConnected && !this._needsStretch()) {
+      await this._applyRouting({ resetStretch: false, activate: false });
+    }
   }
 
   async setLoopPointA(sec = null) {
@@ -338,6 +530,7 @@ export class DualStemEngine extends EventTarget {
           currentTime: this.offset,
           duration: this.duration,
           playbackRate: this.playbackRate,
+          semitones: this.semitones,
           instGainPct: this.instGainPct,
           vocGainPct: this.vocGainPct,
           loopA: this.loopA,

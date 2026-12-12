@@ -950,6 +950,11 @@ def process_single_track(
         playlist = load_playlist(repo_dir, key)
         # Auto-remove calibration demo track once a real track is added, and replace existing track in-place
         existing_tracks = [t for t in playlist.get("tracks", []) if not t.get("isDemo")]
+        existing_by_id = {t.get("id"): t for t in existing_tracks if t.get("id")}
+        added_at = (
+            existing_by_id.get(track_id, {}).get("addedAt")
+            or dt.datetime.now(dt.timezone.utc).isoformat()
+        )
 
         record = {
             "id": track_id,
@@ -957,7 +962,7 @@ def process_single_track(
             "title": title,
             "isDemo": False,
             "durationSec": duration_sec,
-            "addedAt": dt.datetime.now(dt.timezone.utc).isoformat(),
+            "addedAt": added_at,
             "instPath": f"data/tracks/{track_id}_inst.enc",
             "vocPath": f"data/tracks/{track_id}_voc.enc",
             "instSize": inst_enc.stat().st_size,

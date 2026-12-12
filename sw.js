@@ -1,4 +1,4 @@
-const CACHE_NAME = "band-oefenplayer-shell-v5";
+const CACHE_NAME = "band-oefenplayer-shell-v6";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -9,8 +9,11 @@ const SHELL_ASSETS = [
   "./js/crypto.js",
   "./js/offline-store.js",
   "./js/pdf-viewer.js",
+  "./js/user-state.js",
+  "./js/sync-store.js",
   "./vendor/pdf.min.mjs",
   "./vendor/pdf.worker.min.mjs",
+  "./vendor/SignalsmithStretch.mjs",
   "./icons/icon.svg",
   "./icons/icon-192.png",
   "./icons/icon-512.png"
