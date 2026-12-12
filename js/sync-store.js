@@ -7,6 +7,7 @@ export const SYNC_REPO = "band-oefenplayer-sync";
 export const SYNC_FILE_PATH = "state.enc";
 export const SYNC_BRANCH = "main";
 const SYNC_BLOB_KEY = "sync:state.enc";
+const ASCII_PREFIX = "BOP1B64:";
 
 function apiContentsUrl() {
   return `https://api.github.com/repos/${SYNC_OWNER}/${SYNC_REPO}/contents/${SYNC_FILE_PATH}`;
@@ -32,6 +33,40 @@ export function base64ToBytes(b64) {
   return out;
 }
 
+function startsWithAscii(bytes, prefix) {
+  if (bytes.byteLength < prefix.length) return false;
+  for (let i = 0; i < prefix.length; i += 1) {
+    if (bytes[i] !== prefix.charCodeAt(i)) return false;
+  }
+  return true;
+}
+
+export function extractBop1Buffer(bytesOrBuf) {
+  if (!bytesOrBuf) return null;
+  const bytes = bytesOrBuf instanceof Uint8Array ? bytesOrBuf : new Uint8Array(bytesOrBuf);
+  if (startsWithAscii(bytes, ASCII_PREFIX)) {
+    try {
+      const b64Text = new TextDecoder().decode(bytes.subarray(ASCII_PREFIX.length));
+      const decoded = base64ToBytes(b64Text);
+      return startsWithAscii(decoded, "BOP1") ? decoded.buffer : null;
+    } catch {
+      return null;
+    }
+  }
+  if (startsWithAscii(bytes, "BOP1")) {
+    return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  }
+  return null;
+}
+
+async function pullBlobBySha(sha, headers) {
+  const url = `https://api.github.com/repos/${SYNC_OWNER}/${SYNC_REPO}/git/blobs/${encodeURIComponent(sha)}?t=${Date.now()}`;
+  const resp = await fetch(url, { headers, cache: "no-store" });
+  if (!resp.ok) return null;
+  const data = await resp.json();
+  return extractBop1Buffer(base64ToBytes(data.content || ""));
+}
+
 async function pullViaRaw(cryptoKey) {
   const url = `https://raw.githubusercontent.com/${SYNC_OWNER}/${SYNC_REPO}/${SYNC_BRANCH}/${SYNC_FILE_PATH}?t=${Date.now()}`;
   const resp = await fetch(url, { cache: "no-store" });
@@ -41,10 +76,25 @@ async function pullViaRaw(cryptoKey) {
   if (!resp.ok) {
     throw new Error(`Sync ophalen mislukt (${resp.status})`);
   }
-  const encBuf = await resp.arrayBuffer();
-  await putBlob(SYNC_BLOB_KEY, encBuf, "raw");
-  const state = await decryptJson(encBuf, cryptoKey);
+  const rawBuf = await resp.arrayBuffer();
+  const bop1Buf = extractBop1Buffer(rawBuf);
+  if (!bop1Buf) {
+    throw new Error("Ongeldig bestandsformaat in cloud-sync.");
+  }
+  const state = await decryptJson(bop1Buf, cryptoKey);
+  await putBlob(SYNC_BLOB_KEY, bop1Buf, "raw");
   return { state, sha: null, source: "remote" };
+}
+
+async function readCachedOfflineState(cryptoKey) {
+  const cached = await getBlob(SYNC_BLOB_KEY);
+  const bop1Buf = extractBop1Buffer(cached);
+  if (!bop1Buf) return null;
+  try {
+    return await decryptJson(bop1Buf, cryptoKey);
+  } catch {
+    return null;
+  }
 }
 
 export async function pullRemoteState(cryptoKey, token = "") {
@@ -69,10 +119,18 @@ export async function pullRemoteState(cryptoKey, token = "") {
 
       if (resp.ok) {
         const data = await resp.json();
-        const encBytes = base64ToBytes(data.content || "");
-        const encBuf = encBytes.buffer;
-        await putBlob(SYNC_BLOB_KEY, encBuf, data.sha || "");
-        const state = await decryptJson(encBuf, cryptoKey);
+        let bop1Buf = extractBop1Buffer(base64ToBytes(data.content || ""));
+        if (!bop1Buf && data.sha) {
+          bop1Buf = await pullBlobBySha(data.sha, headers);
+        }
+        if (!bop1Buf && !token) {
+          return await pullViaRaw(cryptoKey);
+        }
+        if (!bop1Buf) {
+          throw new Error("Ongeldig bestandsformaat in cloud-sync.");
+        }
+        const state = await decryptJson(bop1Buf, cryptoKey);
+        await putBlob(SYNC_BLOB_KEY, bop1Buf, data.sha || "");
         return { state, sha: data.sha || null, source: "remote" };
       }
 
@@ -87,33 +145,27 @@ export async function pullRemoteState(cryptoKey, token = "") {
       throw new Error(`GitHub sync fout (${resp.status}).`);
     } catch (err) {
       if (err?.message?.includes("Sync-token")) throw err;
-      // Network or transient error: fall through to offline cache
-      const cached = await getBlob(SYNC_BLOB_KEY);
-      if (cached) {
-        try {
-          const state = await decryptJson(cached, cryptoKey);
-          return { state, sha: null, source: "offline-cache" };
-        } catch {
-          // Ignore stale/corrupt cache
-        }
+      const offlineState = await readCachedOfflineState(cryptoKey);
+      if (offlineState) {
+        return { state: offlineState, sha: null, source: "offline-cache" };
       }
       throw err;
     }
   }
 
-  const cached = await getBlob(SYNC_BLOB_KEY);
-  if (cached) {
-    const state = await decryptJson(cached, cryptoKey);
-    return { state, sha: null, source: "offline-cache" };
+  const offlineState = await readCachedOfflineState(cryptoKey);
+  if (offlineState) {
+    return { state: offlineState, sha: null, source: "offline-cache" };
   }
   return { state: null, sha: null, source: "offline-empty" };
 }
 
 async function putEncryptedFile(stateObj, cryptoKey, token, sha = null) {
   const encBuf = await encryptJson(stateObj, cryptoKey);
+  const asciiBytes = new TextEncoder().encode(`${ASCII_PREFIX}${bytesToBase64(encBuf)}\n`);
   const body = {
     message: "Sync Band Oefenplayer state",
-    content: bytesToBase64(encBuf),
+    content: bytesToBase64(asciiBytes),
     branch: SYNC_BRANCH,
   };
   if (sha) {
