@@ -1199,7 +1199,7 @@ button.chip:hover:not(.is-active) {
   width: 22px;
   height: 22px;
   border-radius: 6px;
-  border: 1.5px solid rgba(255, 255, 255, 0.35);
+  border: 1.5px solid rgba(255, 255, 255, 0.28);
   background: transparent;
   color: transparent;
   display: inline-flex;
@@ -1215,8 +1215,8 @@ button.chip:hover:not(.is-active) {
 }
 
 .track-check-btn:hover {
-  border-color: var(--sp-green);
-  color: rgba(30, 215, 96, 0.65);
+  border-color: rgba(255, 255, 255, 0.55);
+  color: rgba(255, 255, 255, 0.45);
 }
 
 .track-check-btn:active {
@@ -1224,15 +1224,15 @@ button.chip:hover:not(.is-active) {
 }
 
 .track-check-btn.is-checked {
-  background: var(--sp-green);
-  border-color: var(--sp-green);
-  color: #000;
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.36);
+  color: #b3b3b3;
 }
 
 .track-check-btn.is-checked:hover {
-  background: var(--sp-green-hover);
-  border-color: var(--sp-green-hover);
-  color: #000;
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.55);
+  color: #fff;
 }
 
 .track-row.is-checked:not(.is-active) .tr-title {
@@ -1336,32 +1336,6 @@ button.chip:hover:not(.is-active) {
   color: #fff;
 }
 
-.tr-note-preview {
-  display: none;
-  align-items: flex-start;
-  gap: 4px;
-  font-size: 0.75rem;
-  line-height: 1.3;
-  color: var(--sp-subdued);
-  min-width: 0;
-}
-
-.tr-note-preview .ic {
-  width: 12px;
-  height: 12px;
-  margin-top: 2px;
-  color: var(--sp-green);
-  flex-shrink: 0;
-}
-
-.tr-note-preview span {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-}
-
 .transpose-pill {
   display: inline-flex;
   align-items: center;
@@ -1451,9 +1425,18 @@ button.chip:hover:not(.is-active) {
   line-height: 1.35;
   outline: none;
   resize: none;
-  overflow-y: auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   overflow-wrap: anywhere;
   transition: background 0.12s, border-color 0.12s;
+}
+
+.track-row.is-active .note-inline-input,
+.note-inline-input:focus {
+  white-space: pre-wrap;
+  overflow-y: auto;
+  text-overflow: clip;
 }
 
 .note-inline-input::placeholder {
@@ -2697,10 +2680,6 @@ button.chip:hover:not(.is-active) {
   }
 
   .note-mobile-btn {
-    display: inline-flex;
-  }
-
-  .tr-note-preview {
     display: inline-flex;
   }
 

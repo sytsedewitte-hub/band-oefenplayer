@@ -46,8 +46,8 @@ import {
   setTranspose,
   sortTrackIds,
   updatePlaylist,
-} from "./user-state.js?v=10";
-import { pullRemoteState, pushRemoteState, validateSyncToken } from "./sync-store.js?v=10";
+} from "./user-state.js?v=11";
+import { pullRemoteState, pushRemoteState, validateSyncToken } from "./sync-store.js?v=11";
 
 const PLAYLIST_PATH = document.documentElement.dataset.playlist || "data/playlist.enc";
 const VAULT_PATH = "data/vault.json";
@@ -1066,16 +1066,11 @@ function renderHero(sections) {
   updateHeroPlayIcon();
 }
 
-function buildNotePreviewHtml(noteText) {
-  if (!noteText) return "";
-  return `<span class="tr-note-preview"><svg class="ic"><use href="#i-sticky-note" /></svg><span>${escapeHtml(
-    noteText
-  )}</span></span>`;
-}
-
 function autoSizeNoteInput(el) {
   if (!el) return;
-  if (!el.value) {
+  const row = el.closest(".track-row");
+  const isExpanded = Boolean(row?.classList.contains("is-active") || document.activeElement === el);
+  if (!el.value || !isExpanded) {
     el.style.height = "";
     return;
   }
@@ -1089,8 +1084,7 @@ function autoSizeNoteInput(el) {
 
 function autoSizeVisibleNoteInputs() {
   for (const el of els.trackList.querySelectorAll("[data-note-input]")) {
-    if (el.value) autoSizeNoteInput(el);
-    else el.style.height = "";
+    autoSizeNoteInput(el);
   }
 }
 
@@ -1142,7 +1136,6 @@ function trackRowHtml(track, index, section, totalInList) {
         }<span class="tr-artist-name">${escapeHtml(track.artist || "Onbekende artiest")}</span>${
           semi !== 0 ? `<span class="transpose-pill" title="Getransponeerd">${escapeHtml(formatSemitones(semi))}</span>` : ""
         }</span>
-        ${buildNotePreviewHtml(noteText)}
       </span>
       <span class="tr-docs">${pills.join("")}</span>
       <span class="tr-added">${escapeHtml(formatAddedDate(track.addedAt))}</span>
@@ -1583,20 +1576,6 @@ function syncNoteRowDom(scopeId, trackId, noteText) {
     if (mobileBtn) {
       mobileBtn.classList.toggle("has-note", hasNote);
       mobileBtn.title = hasNote ? `Aantekening: ${noteText}` : "Aantekening toevoegen";
-    }
-    const trText = row.querySelector(".tr-text");
-    if (trText) {
-      const existing = trText.querySelector(".tr-note-preview");
-      if (hasNote) {
-        if (existing) {
-          const span = existing.querySelector("span");
-          if (span) span.textContent = noteText;
-        } else {
-          trText.insertAdjacentHTML("beforeend", buildNotePreviewHtml(noteText));
-        }
-      } else if (existing) {
-        existing.remove();
-      }
     }
   }
 }
@@ -2126,10 +2105,9 @@ els.trackList.addEventListener("click", async (e) => {
         updatePrevNextButtons();
       }
       if (clickedPlayIcon) await engine.togglePlay();
-      else openLyrics();
       return;
     }
-    await selectTrack(id, btn.dataset.ctx, { openLyrics: !clickedPlayIcon, autoplay: clickedPlayIcon });
+    await selectTrack(id, btn.dataset.ctx, { openLyrics: false, autoplay: clickedPlayIcon });
     return;
   }
 
@@ -2211,6 +2189,7 @@ els.trackList.addEventListener("input", (e) => {
 els.trackList.addEventListener("focusin", (e) => {
   const input = e.target.closest("[data-note-input]");
   if (!input) return;
+  autoSizeNoteInput(input);
   const row = input.closest(".track-row");
   if (row && row.draggable) {
     row.dataset.wasDraggable = "1";
