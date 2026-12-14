@@ -1338,9 +1338,10 @@ button.chip:hover:not(.is-active) {
 
 .tr-note-preview {
   display: none;
-  align-items: center;
+  align-items: flex-start;
   gap: 4px;
   font-size: 0.75rem;
+  line-height: 1.3;
   color: var(--sp-subdued);
   min-width: 0;
 }
@@ -1348,14 +1349,17 @@ button.chip:hover:not(.is-active) {
 .tr-note-preview .ic {
   width: 12px;
   height: 12px;
+  margin-top: 2px;
   color: var(--sp-green);
   flex-shrink: 0;
 }
 
 .tr-note-preview span {
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .transpose-pill {
@@ -1424,20 +1428,31 @@ button.chip:hover:not(.is-active) {
 }
 
 .tr-notes {
+  position: relative;
+  display: flex;
+  align-items: center;
   min-width: 0;
+  padding: 4px 0;
 }
 
 .note-inline-input {
+  display: block;
   width: 100%;
   height: 32px;
-  padding: 0 8px;
+  min-height: 32px;
+  max-height: 78px;
+  padding: 6px 26px 6px 8px;
   border-radius: 6px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--sp-text);
+  font: inherit;
   font-size: 0.8125rem;
+  line-height: 1.35;
   outline: none;
-  text-overflow: ellipsis;
+  resize: none;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
   transition: background 0.12s, border-color 0.12s;
 }
 
@@ -1459,6 +1474,41 @@ button.chip:hover:not(.is-active) {
 .note-inline-input:focus {
   background: var(--sp-base);
   border-color: var(--sp-green);
+}
+
+.note-expand-btn {
+  position: absolute;
+  top: 9px;
+  right: 4px;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 4px;
+  background: rgba(18, 18, 18, 0.75);
+  color: var(--sp-subdued);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s, color 0.12s, background 0.12s;
+}
+
+.note-expand-btn .ic {
+  width: 14px;
+  height: 14px;
+}
+
+.track-row:hover .note-expand-btn,
+.tr-notes:focus-within .note-expand-btn {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.note-expand-btn:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.16);
 }
 
 .row-actions {

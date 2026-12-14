@@ -46,8 +46,8 @@ import {
   setTranspose,
   sortTrackIds,
   updatePlaylist,
-} from "./user-state.js?v=9";
-import { pullRemoteState, pushRemoteState, validateSyncToken } from "./sync-store.js?v=9";
+} from "./user-state.js?v=10";
+import { pullRemoteState, pushRemoteState, validateSyncToken } from "./sync-store.js?v=10";
 
 const PLAYLIST_PATH = document.documentElement.dataset.playlist || "data/playlist.enc";
 const VAULT_PATH = "data/vault.json";
@@ -1050,7 +1050,7 @@ function renderHero(sections) {
   const off = offlineCount(allIds);
   const progressHtml =
     allowChecklist && primary.totalCount > 0
-      ? `<span class="hero-progress-item"> • <span class="hero-progress">${primary.checkedCount} / ${primary.totalCount} gekend</span></span>`
+      ? `<span class="hero-progress-item"> • <span class="hero-progress" title="${primary.checkedCount} van ${primary.totalCount} afgevinkt">${primary.checkedCount}/${primary.totalCount}</span></span>`
       : "";
   els.heroMeta.innerHTML = `<strong>Band Oefenplayer</strong> • ${n} ${n === 1 ? "nummer" : "nummers"}, ${escapeHtml(
     formatTotalDuration(sumDuration(allIds))
@@ -1071,6 +1071,27 @@ function buildNotePreviewHtml(noteText) {
   return `<span class="tr-note-preview"><svg class="ic"><use href="#i-sticky-note" /></svg><span>${escapeHtml(
     noteText
   )}</span></span>`;
+}
+
+function autoSizeNoteInput(el) {
+  if (!el) return;
+  if (!el.value) {
+    el.style.height = "";
+    return;
+  }
+  el.style.height = "auto";
+  if (el.scrollHeight > 0) {
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, 32), 78)}px`;
+  } else {
+    el.style.height = "";
+  }
+}
+
+function autoSizeVisibleNoteInputs() {
+  for (const el of els.trackList.querySelectorAll("[data-note-input]")) {
+    if (el.value) autoSizeNoteInput(el);
+    else el.style.height = "";
+  }
 }
 
 function trackRowHtml(track, index, section, totalInList) {
@@ -1128,19 +1149,21 @@ function trackRowHtml(track, index, section, totalInList) {
       <span class="tr-dur">${formatTime(track.durationSec)}</span>
     </button>
     <div class="tr-notes">
-      <input
-        type="text"
+      <textarea
+        rows="1"
         class="note-inline-input"
         data-note-input="1"
         data-scope-id="${escapeHtml(section.scopeId)}"
         data-track-id="${escapeHtml(track.id)}"
         data-saved-value="${escapeHtml(noteText)}"
-        value="${escapeHtml(noteText)}"
         title="${escapeHtml(noteText || "Voeg aantekening toe…")}"
         placeholder="Notitie…"
         maxlength="${NOTE_MAX_LENGTH}"
         aria-label="Aantekening voor ${escapeHtml(track.title)}"
-      />
+      >${escapeHtml(noteText)}</textarea>
+      <button type="button" class="note-expand-btn" data-action="edit-note" data-scope-id="${escapeHtml(
+        section.scopeId
+      )}" data-track-id="${escapeHtml(track.id)}" title="Open volledig notitievenster" aria-label="Open volledig notitievenster"><svg class="ic"><use href="#i-stage" /></svg></button>
     </div>
     <div class="row-actions">
       ${reorderBtns}
@@ -1213,6 +1236,7 @@ function renderTrackList() {
     });
   }
   els.trackList.innerHTML = html.join("");
+  autoSizeVisibleNoteInputs();
 
   if (focusedNote) {
     const nextInput = Array.from(els.trackList.querySelectorAll("[data-note-input]")).find(
@@ -1221,6 +1245,7 @@ function renderTrackList() {
     if (nextInput) {
       if (focusedNote.value !== focusedNote.savedValue) {
         nextInput.value = focusedNote.value;
+        autoSizeNoteInput(nextInput);
       }
       nextInput.focus({ preventScroll: true });
       if (typeof focusedNote.selStart === "number" && typeof focusedNote.selEnd === "number") {
@@ -1552,6 +1577,7 @@ function syncNoteRowDom(scopeId, trackId, noteText) {
       if (document.activeElement !== input && input.value !== noteText) {
         input.value = noteText;
       }
+      autoSizeNoteInput(input);
     }
     const mobileBtn = row.querySelector(".note-mobile-btn");
     if (mobileBtn) {
@@ -2052,7 +2078,7 @@ els.unlearnedFilterBtn?.addEventListener("click", () => {
 
 /* Track list actions */
 els.trackList.addEventListener("click", async (e) => {
-  if (e.target.closest(".tr-notes")) {
+  if (e.target.closest(".tr-notes") && !e.target.closest("[data-action='edit-note']")) {
     e.stopPropagation();
     return;
   }
@@ -2166,6 +2192,7 @@ els.trackList.addEventListener("click", async (e) => {
 els.trackList.addEventListener("input", (e) => {
   const input = e.target.closest("[data-note-input]");
   if (!input) return;
+  autoSizeNoteInput(input);
   const scopeId = input.dataset.scopeId || VIEW_ALL;
   const trackId = input.dataset.trackId;
   if (!trackId) return;
@@ -2204,12 +2231,13 @@ els.trackList.addEventListener("focusout", (e) => {
   if (!trackId) return;
   const saved = commitNote(scopeId, trackId, input.value, { syncDom: true });
   input.value = saved;
+  autoSizeNoteInput(input);
 });
 
 els.trackList.addEventListener("keydown", (e) => {
   const input = e.target.closest("[data-note-input]");
   if (!input) return;
-  if (e.key === "Enter") {
+  if (e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();
     input.blur();
   } else if (e.key === "Escape") {
@@ -2224,8 +2252,15 @@ els.trackList.addEventListener("keydown", (e) => {
       state.noteSaveTimers.delete(key);
     }
     input.value = input.dataset.savedValue ?? "";
+    autoSizeNoteInput(input);
     input.blur();
   }
+});
+
+let noteResizeTimer = null;
+window.addEventListener("resize", () => {
+  clearTimeout(noteResizeTimer);
+  noteResizeTimer = setTimeout(autoSizeVisibleNoteInputs, 80);
 });
 
 /* Desktop drag-and-drop reorder inside custom playlists */
