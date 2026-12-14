@@ -46,8 +46,8 @@ import {
   setTranspose,
   sortTrackIds,
   updatePlaylist,
-} from "./user-state.js?v=11";
-import { pullRemoteState, pushRemoteState, validateSyncToken } from "./sync-store.js?v=11";
+} from "./user-state.js?v=12";
+import { pullRemoteState, pushRemoteState, validateSyncToken } from "./sync-store.js?v=12";
 
 const PLAYLIST_PATH = document.documentElement.dataset.playlist || "data/playlist.enc";
 const VAULT_PATH = "data/vault.json";
@@ -138,6 +138,8 @@ const els = {
   mPlayBtn: $("m-play-btn"),
   mNextBtn: $("m-next-btn"),
   mJumpFwdBtn: $("m-jump-fwd-btn"),
+  mRepeatBtn: $("m-repeat-btn"),
+  mRepeatIcon: $("m-repeat-icon"),
 
   audioStatusBanner: $("audio-status-banner"),
   playerLeft: document.querySelector(".player-left"),
@@ -156,6 +158,7 @@ const els = {
   jumpFwdBtn: $("jump-fwd-btn"),
   lyricsToggleBtn: $("lyrics-toggle-btn"),
   pbLoopBtn: $("pb-loop-btn"),
+  pbRepeatIcon: $("pb-repeat-icon"),
   mixerToggleBtn: $("mixer-toggle-btn"),
   pbVocalToggleBtn: $("pb-vocal-toggle-btn"),
   pbVocalToggleLabel: $("pb-vocal-toggle-label"),
@@ -249,6 +252,7 @@ const state = {
   contexts: new Map(),
   isSeeking: false,
   isPlaying: false,
+  repeatMode: "off",
   transportReady: false,
   lastNonZeroVocal: 25,
   loadingTrackToken: 0,
@@ -1317,8 +1321,9 @@ function updateHeroPlayIcon() {
 function updatePrevNextButtons() {
   const ids = state.context.ids || [];
   const idx = ids.indexOf(state.activeTrackId);
-  const hasPrev = idx > 0 || (state.transportReady && idx >= 0);
-  const hasNext = idx >= 0 && idx < ids.length - 1;
+  const canWrap = state.repeatMode === "all" && ids.length > 0;
+  const hasPrev = idx > 0 || (state.transportReady && idx >= 0) || canWrap;
+  const hasNext = (idx >= 0 && idx < ids.length - 1) || canWrap;
   els.prevTrackBtn.disabled = !hasPrev;
   els.mPrevBtn.disabled = !hasPrev;
   els.nextTrackBtn.disabled = !hasNext;
@@ -1328,8 +1333,40 @@ function updatePrevNextButtons() {
 function updateLoopButtons(detail) {
   const d = detail || { loopA: null, loopB: null, loopEnabled: false };
   const hasLoop = d.loopA !== null && d.loopB !== null;
-  els.pbLoopBtn.disabled = !state.transportReady || !hasLoop;
-  els.pbLoopBtn.setAttribute("aria-pressed", String(Boolean(d.loopEnabled && hasLoop)));
+  if (els.loopToggleBtn) {
+    els.loopToggleBtn.disabled = !state.transportReady || !hasLoop;
+    els.loopToggleBtn.setAttribute("aria-pressed", String(Boolean(d.loopEnabled && hasLoop)));
+  }
+}
+
+function updateRepeatUi() {
+  const mode = state.repeatMode;
+  const active = mode !== "off";
+  const icon = mode === "one" ? "#i-repeat-one" : "#i-repeat";
+  const title =
+    mode === "one"
+      ? "Herhaal huidig nummer (klik voor hele lijst)"
+      : mode === "all"
+        ? "Herhaal hele lijst (klik om uit te zetten)"
+        : "Herhalen: uit (klik voor huidig nummer)";
+  for (const btn of [els.pbLoopBtn, els.mRepeatBtn]) {
+    if (!btn) continue;
+    btn.disabled = false;
+    btn.setAttribute("aria-pressed", String(active));
+    btn.dataset.repeatMode = mode;
+    btn.title = title;
+    btn.setAttribute("aria-label", title);
+  }
+  for (const useEl of [els.pbRepeatIcon, els.mRepeatIcon]) {
+    if (useEl) useEl.setAttribute("href", icon);
+  }
+}
+
+function cycleRepeatMode() {
+  const order = ["off", "one", "all"];
+  state.repeatMode = order[(order.indexOf(state.repeatMode) + 1) % order.length];
+  updateRepeatUi();
+  updatePrevNextButtons();
 }
 
 function updateTransposeUi(semi) {
@@ -1405,7 +1442,6 @@ async function selectTrack(trackId, ctxKey = null, opts = {}) {
     track.isDemo ? " • Systeemtest" : ""
   }${state.context.label ? ` • ${state.context.label}` : ""}`;
   setTransportEnabled(false);
-  setBanner(`Ontsleutelen en laden van "${track.title}"…`);
 
   try {
     const [encInst, encVoc] = await Promise.all([
@@ -1442,14 +1478,25 @@ async function selectTrack(trackId, ctxKey = null, opts = {}) {
 async function stepTrack(delta) {
   const ids = state.context.ids || [];
   const idx = ids.indexOf(state.activeTrackId);
-  if (idx < 0) return;
+  if (idx < 0 || ids.length === 0) return;
   if (delta < 0 && engine.getCurrentTime() > 3 && state.transportReady) {
     await engine.seek(0);
     return;
   }
-  const nextIdx = idx + delta;
-  if (nextIdx < 0 || nextIdx >= ids.length) return;
+  let nextIdx = idx + delta;
+  if (nextIdx < 0 || nextIdx >= ids.length) {
+    if (state.repeatMode === "all") {
+      nextIdx = (nextIdx + ids.length) % ids.length;
+    } else {
+      return;
+    }
+  }
   const wasPlaying = state.isPlaying;
+  if (nextIdx === idx) {
+    await engine.seek(0);
+    if (wasPlaying) await engine.play();
+    return;
+  }
   await selectTrack(ids[nextIdx], state.context.key, { openLyrics: false, autoplay: wasPlaying });
 }
 
@@ -1617,11 +1664,13 @@ function openNoteModal(scopeId, trackId) {
   updateNoteCharCount();
   if (els.noteClearBtn) els.noteClearBtn.disabled = !current;
   openModal(els.noteModal);
-  setTimeout(() => {
-    els.noteModalInput.focus();
-    const len = els.noteModalInput.value.length;
-    els.noteModalInput.setSelectionRange(len, len);
-  }, 40);
+  if (!isMobileLayout()) {
+    setTimeout(() => {
+      els.noteModalInput.focus();
+      const len = els.noteModalInput.value.length;
+      els.noteModalInput.setSelectionRange(len, len);
+    }, 40);
+  }
 }
 
 function openCreatePlaylistModal() {
@@ -1792,6 +1841,8 @@ async function openUnlockedApp(cryptoKey, playlist) {
   renderTrackList();
   renderNowPlaying();
   updateSyncUi();
+  state.repeatMode = "off";
+  updateRepeatUi();
   for (const s of document.querySelectorAll(".sp-slider")) paintSlider(s);
 
   const firstSection = getViewSections().find((s) => s.ids.length);
@@ -2401,6 +2452,42 @@ engine.addEventListener("statechange", (e) => syncTransportUi(e.detail));
 engine.addEventListener("timeupdate", (e) => {
   if (!state.isSeeking) updateSeekUi(e.detail.currentTime, e.detail.duration);
 });
+engine.addEventListener("ended", async () => {
+  if (state.repeatMode === "one") {
+    await engine.seek(0);
+    try {
+      await engine.play();
+    } catch (err) {
+      console.warn("Herhalen mislukt:", err);
+    }
+    return;
+  }
+
+  const ids = state.context.ids || [];
+  if (ids.length === 0) return;
+  const idx = ids.indexOf(state.activeTrackId);
+  let nextIdx = idx >= 0 ? idx + 1 : 0;
+  if (nextIdx >= ids.length) {
+    if (state.repeatMode === "all") {
+      nextIdx = 0;
+    } else {
+      return;
+    }
+  }
+
+  const nextId = ids[nextIdx];
+  if (!nextId) return;
+  if (nextId === state.activeTrackId) {
+    await engine.seek(0);
+    try {
+      await engine.play();
+    } catch (err) {
+      console.warn("Herhalen mislukt:", err);
+    }
+    return;
+  }
+  await selectTrack(nextId, state.context.key, { openLyrics: false, autoplay: true });
+});
 engine.addEventListener("warning", (e) => {
   if (e.detail) setBanner(e.detail, 4500);
 });
@@ -2434,7 +2521,8 @@ els.seekSlider.addEventListener("change", async (e) => {
 els.loopABtn.addEventListener("click", () => engine.setLoopPointA());
 els.loopBBtn.addEventListener("click", () => engine.setLoopPointB());
 els.loopToggleBtn.addEventListener("click", () => engine.toggleLoop());
-els.pbLoopBtn.addEventListener("click", () => engine.toggleLoop());
+els.pbLoopBtn.addEventListener("click", cycleRepeatMode);
+els.mRepeatBtn?.addEventListener("click", cycleRepeatMode);
 els.loopClearBtn.addEventListener("click", () => engine.clearLoop());
 
 for (const btn of els.tempoBtns) {
