@@ -4,6 +4,7 @@ export const PENDING_SYNC_KEY = "bop_sync_pending_v1";
 
 export const TRANSPOSE_MIN = -12;
 export const TRANSPOSE_MAX = 12;
+export const NOTE_MAX_LENGTH = 500;
 
 const nlCollator = new Intl.Collator("nl", { sensitivity: "base", numeric: true });
 const nlDateFormatter = new Intl.DateTimeFormat("nl-NL", {
@@ -35,6 +36,13 @@ export function clampSemitones(val) {
   return Math.max(TRANSPOSE_MIN, Math.min(TRANSPOSE_MAX, n));
 }
 
+export function normalizeNoteText(val) {
+  return String(val ?? "")
+    .replace(/\r\n?/g, "\n")
+    .trim()
+    .slice(0, NOTE_MAX_LENGTH);
+}
+
 export function createEmptyUserState() {
   return {
     version: 1,
@@ -42,6 +50,8 @@ export function createEmptyUserState() {
     playlists: [],
     deletedPlaylists: {},
     transposes: {},
+    notes: {},
+    checked: {},
   };
 }
 
@@ -100,12 +110,36 @@ export function normalizeUserState(raw) {
     }
   }
 
+  const notes = {};
+  if (raw.notes && typeof raw.notes === "object") {
+    for (const [key, entry] of Object.entries(raw.notes)) {
+      if (typeof key !== "string" || !key.includes("::") || !entry || typeof entry !== "object") continue;
+      notes[key] = {
+        text: normalizeNoteText(entry.text),
+        updatedAt: typeof entry.updatedAt === "string" && entry.updatedAt ? entry.updatedAt : nowIso(),
+      };
+    }
+  }
+
+  const checked = {};
+  if (raw.checked && typeof raw.checked === "object") {
+    for (const [key, entry] of Object.entries(raw.checked)) {
+      if (typeof key !== "string" || !key.includes("::") || !entry || typeof entry !== "object") continue;
+      checked[key] = {
+        done: Boolean(entry.done),
+        updatedAt: typeof entry.updatedAt === "string" && entry.updatedAt ? entry.updatedAt : nowIso(),
+      };
+    }
+  }
+
   return {
     version: 1,
     updatedAt: typeof raw.updatedAt === "string" && raw.updatedAt ? raw.updatedAt : empty.updatedAt,
     playlists,
     deletedPlaylists,
     transposes,
+    notes,
+    checked,
   };
 }
 
@@ -163,6 +197,52 @@ export function setTranspose(userState, scopeId, trackId, semitones) {
   };
   userState.updatedAt = ts;
   return clamped;
+}
+
+/* ==================== Notes ==================== */
+export function noteKey(scopeId, trackId) {
+  return `${scopeId || "all"}::${trackId}`;
+}
+
+export function getNote(userState, scopeId, trackId) {
+  if (!userState || !trackId) return "";
+  return userState.notes?.[noteKey(scopeId, trackId)]?.text || "";
+}
+
+export function setNote(userState, scopeId, trackId, text) {
+  if (!trackId) return "";
+  const ts = nowIso();
+  const clean = normalizeNoteText(text);
+  if (!userState.notes) userState.notes = {};
+  userState.notes[noteKey(scopeId, trackId)] = {
+    text: clean,
+    updatedAt: ts,
+  };
+  userState.updatedAt = ts;
+  return clean;
+}
+
+/* ==================== Checklist ==================== */
+export function checkKey(scopeId, trackId) {
+  return `${scopeId || "all"}::${trackId}`;
+}
+
+export function isTrackChecked(userState, scopeId, trackId) {
+  if (!userState || !scopeId || scopeId === "all" || !trackId) return false;
+  return Boolean(userState.checked?.[checkKey(scopeId, trackId)]?.done);
+}
+
+export function setTrackChecked(userState, scopeId, trackId, done) {
+  if (!scopeId || scopeId === "all" || !trackId) return false;
+  const ts = nowIso();
+  const next = Boolean(done);
+  if (!userState.checked) userState.checked = {};
+  userState.checked[checkKey(scopeId, trackId)] = {
+    done: next,
+    updatedAt: ts,
+  };
+  userState.updatedAt = ts;
+  return next;
 }
 
 /* ==================== Custom Playlists ==================== */
@@ -266,6 +346,16 @@ function canonicalSignature(state) {
     const t = state.transposes[k];
     sortedTransposes[k] = { semitones: t.semitones, updatedAt: t.updatedAt };
   }
+  const sortedNotes = {};
+  for (const k of Object.keys(state.notes || {}).sort()) {
+    const n = state.notes[k];
+    sortedNotes[k] = { text: n.text, updatedAt: n.updatedAt };
+  }
+  const sortedChecked = {};
+  for (const k of Object.keys(state.checked || {}).sort()) {
+    const c = state.checked[k];
+    sortedChecked[k] = { done: Boolean(c.done), updatedAt: c.updatedAt };
+  }
   const playlists = [...(state.playlists || [])]
     .sort((a, b) => a.id.localeCompare(b.id))
     .map((p) => ({
@@ -280,6 +370,8 @@ function canonicalSignature(state) {
     playlists,
     deletedPlaylists: sortedDeleted,
     transposes: sortedTransposes,
+    notes: sortedNotes,
+    checked: sortedChecked,
   });
 }
 
@@ -288,7 +380,9 @@ export function hasUserContent(state) {
   return (
     norm.playlists.length > 0 ||
     Object.keys(norm.deletedPlaylists).length > 0 ||
-    Object.keys(norm.transposes).length > 0
+    Object.keys(norm.transposes).length > 0 ||
+    Object.keys(norm.notes).length > 0 ||
+    Object.keys(norm.checked).length > 0
   );
 }
 
@@ -357,12 +451,50 @@ export function mergeUserState(localRaw, remoteRaw) {
     }
   }
 
+  const notes = {};
+  const allNoteKeys = new Set([
+    ...Object.keys(local.notes),
+    ...Object.keys(remote.notes),
+  ]);
+  for (const key of allNoteKeys) {
+    const le = local.notes[key];
+    const re = remote.notes[key];
+    const chosen =
+      le && re ? (parseIsoMs(le.updatedAt) >= parseIsoMs(re.updatedAt) ? le : re) : le || re;
+    if (chosen) {
+      notes[key] = {
+        text: normalizeNoteText(chosen.text),
+        updatedAt: chosen.updatedAt,
+      };
+    }
+  }
+
+  const checked = {};
+  const allCheckedKeys = new Set([
+    ...Object.keys(local.checked),
+    ...Object.keys(remote.checked),
+  ]);
+  for (const key of allCheckedKeys) {
+    const le = local.checked[key];
+    const re = remote.checked[key];
+    const chosen =
+      le && re ? (parseIsoMs(le.updatedAt) >= parseIsoMs(re.updatedAt) ? le : re) : le || re;
+    if (chosen) {
+      checked[key] = {
+        done: Boolean(chosen.done),
+        updatedAt: chosen.updatedAt,
+      };
+    }
+  }
+
   const merged = {
     version: 1,
     updatedAt: maxIso(local.updatedAt, remote.updatedAt),
     playlists,
     deletedPlaylists,
     transposes,
+    notes,
+    checked,
   };
 
   const mergedSig = canonicalSignature(merged);

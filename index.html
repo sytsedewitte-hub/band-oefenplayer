@@ -57,6 +57,7 @@
     <symbol id="i-playlist-add" viewBox="0 0 24 24"><path d="M14 10H2v2h12v-2zm0-4H2v2h12V6zm4 8v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zM2 16h8v-2H2v2z"/></symbol>
     <symbol id="i-drag" viewBox="0 0 24 24"><path d="M11 18c0 1.1-.9 2-2 2s-2-.9-2-2 .9-2 2-2 2 .9 2 2zm-2-8c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0-6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm6 4c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M17.65 6.35A7.958 7.958 0 0 0 12 4a8 8 0 1 0 7.45 10.92h-2.13A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></symbol>
+    <symbol id="i-sticky-note" viewBox="0 0 24 24"><path d="M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h9l7-7V5a2 2 0 0 0-2-2zm-5 16v-5h5l-5 5zM7 8h10v2H7V8zm0 4h7v2H7v-2z"/></symbol>
   </svg>
 
   <!-- Vault Unlock Screen -->
@@ -216,7 +217,11 @@
             </div>
           </div>
 
-          <div class="sort-bar" aria-label="Sortering">
+          <div class="sort-bar" aria-label="Sortering en filter">
+            <button type="button" id="unlearned-filter-btn" class="chip-btn filter-unlearned-btn" aria-pressed="false" title="Toon alleen nummers die nog niet zijn afgevinkt" hidden>
+              <svg class="ic ic-sm"><use href="#i-check" /></svg>
+              <span>Nog te oefenen</span>
+            </button>
             <label class="sort-control" title="Sorteer lijst">
               <svg class="ic ic-sm"><use href="#i-sort" /></svg>
               <select id="sort-select" class="sort-select" aria-label="Sorteren op"></select>
@@ -229,6 +234,7 @@
 
         <div class="track-table">
           <div class="track-table-head" aria-hidden="true">
+            <span class="col-check" title="Gekend"><svg class="ic ic-sm"><use href="#i-check" /></svg></span>
             <span class="col-num">#</span>
             <span class="col-title-group">
               <button type="button" class="th-sort-btn" data-sort-field="title">Titel<span class="sort-arrow"></span></button>
@@ -238,6 +244,7 @@
             <span class="col-docs">Documenten</span>
             <button type="button" class="th-sort-btn col-added" data-sort-field="addedAt">Toegevoegd<span class="sort-arrow"></span></button>
             <span class="col-dur"><svg class="ic ic-sm"><use href="#i-clock" /></svg></span>
+            <span class="col-notes">Aantekeningen</span>
             <span class="col-actions"></span>
           </div>
           <ul id="track-list" class="track-list" role="listbox" aria-label="Nummers"></ul>
@@ -638,6 +645,39 @@
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=8"></script>
+  <!-- Modal 6: Edit track note (mobile / expanded) -->
+  <div id="note-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="note-modal-title" hidden>
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="note-modal-title" class="modal-title">Aantekening</h2>
+          <p id="note-modal-sub" class="modal-sub"></p>
+        </div>
+        <button type="button" class="round-icon-btn small modal-close" data-close-modal="note-modal" aria-label="Sluiten">
+          <svg class="ic ic-sm"><use href="#i-close" /></svg>
+        </button>
+      </div>
+      <form id="note-form" class="modal-body modal-form">
+        <label class="field-label" for="note-modal-input">Notitie voor dit nummer in deze lijst</label>
+        <textarea
+          id="note-modal-input"
+          class="modal-input modal-textarea"
+          rows="4"
+          maxlength="500"
+          placeholder="Bijv. Capo 2, start op teken drummer, zang 50%…"
+        ></textarea>
+        <div class="note-modal-meta">
+          <span id="note-char-count" class="meta-small">0 / 500</span>
+        </div>
+        <div class="modal-footer">
+          <button type="button" id="note-clear-btn" class="ctrl-btn danger-btn">Wissen</button>
+          <button type="button" class="ctrl-btn" data-close-modal="note-modal">Annuleren</button>
+          <button type="submit" id="note-save-btn" class="green-pill-btn modal-primary-btn">Opslaan</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script type="module" src="./js/app.js?v=9"></script>
 </body>
 </html>

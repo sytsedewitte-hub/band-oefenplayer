@@ -18,6 +18,7 @@ import {
 import { DualStemEngine } from "./audio-engine.js";
 import { PdfStageViewer } from "./pdf-viewer.js";
 import {
+  NOTE_MAX_LENGTH,
   TRANSPOSE_MAX,
   TRANSPOSE_MIN,
   addTrackToPlaylist,
@@ -25,23 +26,28 @@ import {
   createPlaylist,
   deletePlaylist,
   formatAddedDate,
+  getNote,
   getSortForView,
   getTranspose,
   hasUserContent,
   isPendingSync,
+  isTrackChecked,
   loadLocalUserState,
   loadSortPrefs,
   mergeUserState,
   moveTrackInPlaylist,
+  normalizeNoteText,
   removeTrackFromPlaylist,
   saveLocalUserState,
   saveSortPref,
+  setNote,
   setPendingSync,
+  setTrackChecked,
   setTranspose,
   sortTrackIds,
   updatePlaylist,
-} from "./user-state.js";
-import { pullRemoteState, pushRemoteState, validateSyncToken } from "./sync-store.js?v=8";
+} from "./user-state.js?v=9";
+import { pullRemoteState, pushRemoteState, validateSyncToken } from "./sync-store.js?v=9";
 
 const PLAYLIST_PATH = document.documentElement.dataset.playlist || "data/playlist.enc";
 const VAULT_PATH = "data/vault.json";
@@ -99,6 +105,7 @@ const els = {
   plAddTracksBtn: $("pl-add-tracks-btn"),
   plEditBtn: $("pl-edit-btn"),
   plDeleteBtn: $("pl-delete-btn"),
+  unlearnedFilterBtn: $("unlearned-filter-btn"),
   sortSelect: $("sort-select"),
   sortDirBtn: $("sort-dir-btn"),
   sortDirIcon: $("sort-dir-icon"),
@@ -209,6 +216,13 @@ const els = {
   confirmTitle: $("confirm-title"),
   confirmBody: $("confirm-body"),
   confirmOkBtn: $("confirm-ok-btn"),
+
+  noteModal: $("note-modal"),
+  noteModalSub: $("note-modal-sub"),
+  noteForm: $("note-form"),
+  noteModalInput: $("note-modal-input"),
+  noteCharCount: $("note-char-count"),
+  noteClearBtn: $("note-clear-btn"),
 };
 
 const state = {
@@ -230,6 +244,7 @@ const state = {
   activeDocKind: "lyrics",
   viewId: VIEW_ALL,
   searchQuery: "",
+  filterUnlearned: false,
   context: { key: null, scopeId: VIEW_ALL, label: "", ids: [] },
   contexts: new Map(),
   isSeeking: false,
@@ -253,6 +268,8 @@ const state = {
   modalPlId: null,
   modalAtpTrackId: null,
   modalPickPlId: null,
+  modalNoteTarget: null,
+  noteSaveTimers: new Map(),
   confirmAction: null,
   dragTrackId: null,
 };
@@ -530,6 +547,9 @@ function getViewSections() {
         title: null,
         label: "Zoekresultaten",
         ids: sortTrackIds(matching, state.trackById, sortPref),
+        totalCount: matching.length,
+        checkedCount: 0,
+        allowChecklist: false,
         isCustomPlaylist: false,
         canReorder: false,
       },
@@ -540,16 +560,23 @@ function getViewSections() {
     const col = getCollectionById(state.viewId);
     if (col) {
       const sortPref = getSortForView(state.sortPrefs, col.id, false);
-      const ids = sortTrackIds(col.trackIds, state.trackById, sortPref);
+      const sortedIds = sortTrackIds(col.trackIds, state.trackById, sortPref);
+      const checkedCount = sortedIds.filter((id) => isTrackChecked(state.userState, col.id, id)).length;
+      const visibleIds = state.filterUnlearned
+        ? sortedIds.filter((id) => !isTrackChecked(state.userState, col.id, id))
+        : sortedIds;
       return [
         {
           key: `col:${col.id}`,
           scopeId: col.id,
           title: null,
           label: col.name,
-          ids,
+          ids: visibleIds,
+          totalCount: sortedIds.length,
+          checkedCount,
+          allowChecklist: true,
           isCustomPlaylist: col.kind === "custom",
-          canReorder: col.kind === "custom" && sortPref.field === "custom",
+          canReorder: col.kind === "custom" && sortPref.field === "custom" && !state.filterUnlearned,
         },
       ];
     }
@@ -568,6 +595,9 @@ function getViewSections() {
       title: null,
       label: "Alle nummers",
       ids: allIds,
+      totalCount: allIds.length,
+      checkedCount: 0,
+      allowChecklist: false,
       isCustomPlaylist: false,
       canReorder: false,
     },
@@ -974,6 +1004,8 @@ function renderSortControls() {
 function renderHero(sections) {
   const searching = Boolean(state.searchQuery.trim());
   const allIds = [...new Set(sections.flatMap((s) => s.ids))];
+  const primary = sections[0];
+  const allowChecklist = Boolean(primary?.allowChecklist);
   let hue = 262;
   let kind = "Setlijst";
   let title = "Alle nummers";
@@ -1009,11 +1041,20 @@ function renderHero(sections) {
   els.heroDesc.hidden = !desc;
   els.customPlActions.hidden = !isCustom;
 
+  if (els.unlearnedFilterBtn) {
+    els.unlearnedFilterBtn.hidden = !allowChecklist;
+    els.unlearnedFilterBtn.setAttribute("aria-pressed", String(allowChecklist && state.filterUnlearned));
+  }
+
   const n = allIds.length;
   const off = offlineCount(allIds);
+  const progressHtml =
+    allowChecklist && primary.totalCount > 0
+      ? `<span class="hero-progress-item"> • <span class="hero-progress">${primary.checkedCount} / ${primary.totalCount} gekend</span></span>`
+      : "";
   els.heroMeta.innerHTML = `<strong>Band Oefenplayer</strong> • ${n} ${n === 1 ? "nummer" : "nummers"}, ${escapeHtml(
     formatTotalDuration(sumDuration(allIds))
-  )}${n ? ` • ${off} offline` : ""}`;
+  )}${n ? ` • ${off} offline` : ""}${progressHtml}`;
 
   const allReady = n > 0 && off === n;
   els.downloadAllIcon.setAttribute("href", allReady ? "#i-downloaded" : "#i-download");
@@ -1025,14 +1066,34 @@ function renderHero(sections) {
   updateHeroPlayIcon();
 }
 
+function buildNotePreviewHtml(noteText) {
+  if (!noteText) return "";
+  return `<span class="tr-note-preview"><svg class="ic"><use href="#i-sticky-note" /></svg><span>${escapeHtml(
+    noteText
+  )}</span></span>`;
+}
+
 function trackRowHtml(track, index, section, totalInList) {
   const active = track.id === state.activeTrackId;
   const ready = isTrackOfflineReady(track, state.blobMetaMap);
   const semi = getTranspose(state.userState, section.scopeId, track.id);
+  const noteText = getNote(state.userState, section.scopeId, track.id);
+  const hasNote = Boolean(noteText);
+  const checked = Boolean(section.allowChecklist && isTrackChecked(state.userState, section.scopeId, track.id));
   const pills = [];
   if (track.isDemo) pills.push(`<span class="mini-pill is-demo">Kalibratie</span>`);
   if (track.lyricsPath) pills.push(`<span class="mini-pill">Tekst</span>`);
   if (track.chordsPath) pills.push(`<span class="mini-pill">Akkoorden</span>`);
+
+  const checkCell = section.allowChecklist
+    ? `<div class="tr-check"><button type="button" class="track-check-btn${
+        checked ? " is-checked" : ""
+      }" role="checkbox" aria-checked="${checked}" data-action="toggle-check" data-scope-id="${escapeHtml(
+        section.scopeId
+      )}" data-track-id="${escapeHtml(track.id)}" title="${
+        checked ? "Markeer als nog te oefenen" : "Markeer als gekend"
+      }" aria-label="Gekend: ${escapeHtml(track.title)}"><svg class="ic ic-sm"><use href="#i-check" /></svg></button></div>`
+    : "";
 
   const reorderBtns = section.canReorder
     ? `<span class="drag-handle" title="Sleep om volgorde te wijzigen" aria-hidden="true"><svg class="ic ic-sm"><use href="#i-drag" /></svg></span>
@@ -1044,9 +1105,12 @@ function trackRowHtml(track, index, section, totalInList) {
     ? `<button type="button" class="row-action-btn remove-btn" data-action="remove-from-playlist" data-track-id="${escapeHtml(track.id)}" title="Verwijder uit playlist" aria-label="Verwijder uit playlist"><svg class="ic ic-sm"><use href="#i-close" /></svg></button>`
     : "";
 
-  return `<li class="track-row${active ? " is-active" : ""}${active && state.isPlaying ? " is-playing" : ""}" data-track-id="${escapeHtml(
-    track.id
-  )}" draggable="${section.canReorder ? "true" : "false"}" role="option" aria-selected="${active}">
+  return `<li class="track-row${active ? " is-active" : ""}${active && state.isPlaying ? " is-playing" : ""}${
+    checked ? " is-checked" : ""
+  }" data-track-id="${escapeHtml(track.id)}" data-scope-id="${escapeHtml(section.scopeId)}" draggable="${
+    section.canReorder ? "true" : "false"
+  }" role="option" aria-selected="${active}">
+    ${checkCell}
     <button type="button" class="track-main" data-action="select" data-track-id="${escapeHtml(track.id)}" data-ctx="${escapeHtml(section.key)}">
       <span class="tr-num"><span class="num">${index + 1}</span><svg class="ic"><use href="#i-play" /></svg><span class="eq"><i></i><i></i><i></i></span></span>
       ${trackCoverHtml(track)}
@@ -1057,13 +1121,34 @@ function trackRowHtml(track, index, section, totalInList) {
         }<span class="tr-artist-name">${escapeHtml(track.artist || "Onbekende artiest")}</span>${
           semi !== 0 ? `<span class="transpose-pill" title="Getransponeerd">${escapeHtml(formatSemitones(semi))}</span>` : ""
         }</span>
+        ${buildNotePreviewHtml(noteText)}
       </span>
       <span class="tr-docs">${pills.join("")}</span>
       <span class="tr-added">${escapeHtml(formatAddedDate(track.addedAt))}</span>
       <span class="tr-dur">${formatTime(track.durationSec)}</span>
     </button>
+    <div class="tr-notes">
+      <input
+        type="text"
+        class="note-inline-input"
+        data-note-input="1"
+        data-scope-id="${escapeHtml(section.scopeId)}"
+        data-track-id="${escapeHtml(track.id)}"
+        data-saved-value="${escapeHtml(noteText)}"
+        value="${escapeHtml(noteText)}"
+        title="${escapeHtml(noteText || "Voeg aantekening toe…")}"
+        placeholder="Notitie…"
+        maxlength="${NOTE_MAX_LENGTH}"
+        aria-label="Aantekening voor ${escapeHtml(track.title)}"
+      />
+    </div>
     <div class="row-actions">
       ${reorderBtns}
+      <button type="button" class="row-action-btn note-mobile-btn${hasNote ? " has-note" : ""}" data-action="edit-note" data-scope-id="${escapeHtml(
+        section.scopeId
+      )}" data-track-id="${escapeHtml(track.id)}" title="${
+        hasNote ? `Aantekening: ${escapeHtml(noteText)}` : "Aantekening toevoegen"
+      }" aria-label="Aantekening bewerken"><svg class="ic ic-sm"><use href="#i-sticky-note" /></svg></button>
       <button type="button" class="row-action-btn" data-action="add-to-playlist" data-track-id="${escapeHtml(track.id)}" title="Toevoegen aan playlist" aria-label="Toevoegen aan playlist"><svg class="ic ic-sm"><use href="#i-playlist-add" /></svg></button>
       ${removeBtn}
       <button type="button" class="track-offline-btn${ready ? " is-done" : ""}" data-action="offline" data-track-id="${escapeHtml(
@@ -1076,6 +1161,19 @@ function trackRowHtml(track, index, section, totalInList) {
 }
 
 function renderTrackList() {
+  const activeEl = document.activeElement;
+  let focusedNote = null;
+  if (activeEl?.matches?.("[data-note-input]")) {
+    focusedNote = {
+      scopeId: activeEl.dataset.scopeId,
+      trackId: activeEl.dataset.trackId,
+      value: activeEl.value,
+      savedValue: activeEl.dataset.savedValue ?? "",
+      selStart: activeEl.selectionStart,
+      selEnd: activeEl.selectionEnd,
+    };
+  }
+
   const sections = getViewSections();
   state.contexts = new Map(
     sections.map((s) => [s.key, { key: s.key, scopeId: s.scopeId, label: s.label, ids: s.ids }])
@@ -1086,6 +1184,7 @@ function renderTrackList() {
 
   const primary = sections[0];
   if (els.trackTable) {
+    els.trackTable.classList.toggle("has-checklist", Boolean(primary?.allowChecklist));
     els.trackTable.classList.toggle("is-custom-pl", Boolean(primary?.isCustomPlaylist && !primary?.canReorder));
     els.trackTable.classList.toggle("is-custom-editable", Boolean(primary?.canReorder));
   }
@@ -1096,9 +1195,11 @@ function renderTrackList() {
       ? "Geen nummers gevonden."
       : state.tracks.length === 0
         ? "Nog geen nummers in deze oefenlijst."
-        : primary?.isCustomPlaylist
-          ? "Deze playlist is nog leeg. Gebruik '+ Nummers' of het playlist-icoon bij een nummer om toe te voegen."
-          : "Deze lijst is nog leeg.";
+        : primary?.allowChecklist && state.filterUnlearned && primary.totalCount > 0
+          ? "Alle nummers in deze lijst zijn al afgevinkt!"
+          : primary?.isCustomPlaylist
+            ? "Deze playlist is nog leeg. Gebruik '+ Nummers' of het playlist-icoon bij een nummer om toe te voegen."
+            : "Deze lijst is nog leeg.";
     els.trackList.innerHTML = `<li class="empty-row">${escapeHtml(msg)}</li>`;
     renderQueue();
     return;
@@ -1112,6 +1213,26 @@ function renderTrackList() {
     });
   }
   els.trackList.innerHTML = html.join("");
+
+  if (focusedNote) {
+    const nextInput = Array.from(els.trackList.querySelectorAll("[data-note-input]")).find(
+      (el) => el.dataset.scopeId === focusedNote.scopeId && el.dataset.trackId === focusedNote.trackId
+    );
+    if (nextInput) {
+      if (focusedNote.value !== focusedNote.savedValue) {
+        nextInput.value = focusedNote.value;
+      }
+      nextInput.focus({ preventScroll: true });
+      if (typeof focusedNote.selStart === "number" && typeof focusedNote.selEnd === "number") {
+        try {
+          nextInput.setSelectionRange(focusedNote.selStart, focusedNote.selEnd);
+        } catch {
+          // Ignore selection error
+        }
+      }
+    }
+  }
+
   renderQueue();
 }
 
@@ -1386,6 +1507,7 @@ function syncTransportUi(detail) {
 function setView(viewId) {
   const exists = viewId === VIEW_ALL || Boolean(getCollectionById(viewId));
   state.viewId = exists ? viewId : VIEW_ALL;
+  state.filterUnlearned = false;
   localStorage.setItem(VIEW_STORAGE_KEY, state.viewId);
   if (state.searchQuery) {
     state.searchQuery = "";
@@ -1415,6 +1537,86 @@ function syncPlayingContextAfterListChange(scopeId) {
       updatePrevNextButtons();
     }
   }
+}
+
+function syncNoteRowDom(scopeId, trackId, noteText) {
+  const rows = Array.from(els.trackList.querySelectorAll(".track-row")).filter(
+    (r) => r.dataset.scopeId === scopeId && r.dataset.trackId === trackId
+  );
+  const hasNote = Boolean(noteText);
+  for (const row of rows) {
+    const input = row.querySelector("[data-note-input]");
+    if (input) {
+      input.dataset.savedValue = noteText;
+      input.title = noteText || "Voeg aantekening toe…";
+      if (document.activeElement !== input && input.value !== noteText) {
+        input.value = noteText;
+      }
+    }
+    const mobileBtn = row.querySelector(".note-mobile-btn");
+    if (mobileBtn) {
+      mobileBtn.classList.toggle("has-note", hasNote);
+      mobileBtn.title = hasNote ? `Aantekening: ${noteText}` : "Aantekening toevoegen";
+    }
+    const trText = row.querySelector(".tr-text");
+    if (trText) {
+      const existing = trText.querySelector(".tr-note-preview");
+      if (hasNote) {
+        if (existing) {
+          const span = existing.querySelector("span");
+          if (span) span.textContent = noteText;
+        } else {
+          trText.insertAdjacentHTML("beforeend", buildNotePreviewHtml(noteText));
+        }
+      } else if (existing) {
+        existing.remove();
+      }
+    }
+  }
+}
+
+function commitNote(scopeId, trackId, rawValue, { syncDom = true } = {}) {
+  const key = `${scopeId || VIEW_ALL}::${trackId}`;
+  const pending = state.noteSaveTimers.get(key);
+  if (pending) {
+    clearTimeout(pending);
+    state.noteSaveTimers.delete(key);
+  }
+  const next = normalizeNoteText(rawValue);
+  const prev = getNote(state.userState, scopeId, trackId);
+  if (next !== prev) {
+    setNote(state.userState, scopeId, trackId, next);
+    state.userState = saveLocalUserState(state.userState);
+    scheduleCloudPush();
+  }
+  if (syncDom) {
+    syncNoteRowDom(scopeId, trackId, next);
+  }
+  return next;
+}
+
+function updateNoteCharCount() {
+  if (!els.noteCharCount || !els.noteModalInput) return;
+  els.noteCharCount.textContent = `${els.noteModalInput.value.length} / ${NOTE_MAX_LENGTH}`;
+}
+
+function openNoteModal(scopeId, trackId) {
+  const track = state.trackById.get(trackId);
+  if (!track || !els.noteModal) return;
+  const col = scopeId && scopeId !== VIEW_ALL ? getCollectionById(scopeId) : null;
+  const scopeLabel = col ? col.name : "Alle nummers";
+  const current = getNote(state.userState, scopeId, trackId);
+  state.modalNoteTarget = { scopeId: scopeId || VIEW_ALL, trackId, scopeLabel };
+  els.noteModalSub.textContent = `${track.title} — ${scopeLabel}`;
+  els.noteModalInput.value = current;
+  updateNoteCharCount();
+  if (els.noteClearBtn) els.noteClearBtn.disabled = !current;
+  openModal(els.noteModal);
+  setTimeout(() => {
+    els.noteModalInput.focus();
+    const len = els.noteModalInput.value.length;
+    els.noteModalInput.setSelectionRange(len, len);
+  }, 40);
 }
 
 function openCreatePlaylistModal() {
@@ -1841,11 +2043,42 @@ for (const btn of els.thSortBtns) {
   });
 }
 
+els.unlearnedFilterBtn?.addEventListener("click", () => {
+  if (state.viewId === VIEW_ALL || state.searchQuery.trim()) return;
+  state.filterUnlearned = !state.filterUnlearned;
+  renderTrackList();
+  syncPlayingContextAfterListChange(state.viewId);
+});
+
 /* Track list actions */
 els.trackList.addEventListener("click", async (e) => {
+  if (e.target.closest(".tr-notes")) {
+    e.stopPropagation();
+    return;
+  }
   const btn = e.target.closest("[data-action]");
   if (!btn) return;
   const action = btn.dataset.action;
+
+  if (action === "toggle-check") {
+    const scopeId = btn.dataset.scopeId;
+    const tid = btn.dataset.trackId;
+    if (!scopeId || scopeId === VIEW_ALL || !tid) return;
+    const cur = isTrackChecked(state.userState, scopeId, tid);
+    setTrackChecked(state.userState, scopeId, tid, !cur);
+    state.userState = saveLocalUserState(state.userState);
+    renderTrackList();
+    syncPlayingContextAfterListChange(scopeId);
+    scheduleCloudPush();
+    return;
+  }
+
+  if (action === "edit-note") {
+    const scopeId = btn.dataset.scopeId || VIEW_ALL;
+    const tid = btn.dataset.trackId;
+    if (tid) openNoteModal(scopeId, tid);
+    return;
+  }
 
   if (action === "select") {
     const id = btn.dataset.trackId;
@@ -1929,8 +2162,78 @@ els.trackList.addEventListener("click", async (e) => {
   }
 });
 
+/* Inline note editing */
+els.trackList.addEventListener("input", (e) => {
+  const input = e.target.closest("[data-note-input]");
+  if (!input) return;
+  const scopeId = input.dataset.scopeId || VIEW_ALL;
+  const trackId = input.dataset.trackId;
+  if (!trackId) return;
+  const key = `${scopeId}::${trackId}`;
+  const prevTimer = state.noteSaveTimers.get(key);
+  if (prevTimer) clearTimeout(prevTimer);
+  state.noteSaveTimers.set(
+    key,
+    setTimeout(() => {
+      state.noteSaveTimers.delete(key);
+      commitNote(scopeId, trackId, input.value, { syncDom: false });
+    }, 450)
+  );
+});
+
+els.trackList.addEventListener("focusin", (e) => {
+  const input = e.target.closest("[data-note-input]");
+  if (!input) return;
+  const row = input.closest(".track-row");
+  if (row && row.draggable) {
+    row.dataset.wasDraggable = "1";
+    row.draggable = false;
+  }
+});
+
+els.trackList.addEventListener("focusout", (e) => {
+  const input = e.target.closest("[data-note-input]");
+  if (!input) return;
+  const row = input.closest(".track-row");
+  if (row && row.dataset.wasDraggable === "1") {
+    delete row.dataset.wasDraggable;
+    row.draggable = true;
+  }
+  const scopeId = input.dataset.scopeId || VIEW_ALL;
+  const trackId = input.dataset.trackId;
+  if (!trackId) return;
+  const saved = commitNote(scopeId, trackId, input.value, { syncDom: true });
+  input.value = saved;
+});
+
+els.trackList.addEventListener("keydown", (e) => {
+  const input = e.target.closest("[data-note-input]");
+  if (!input) return;
+  if (e.key === "Enter") {
+    e.preventDefault();
+    input.blur();
+  } else if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    const scopeId = input.dataset.scopeId || VIEW_ALL;
+    const trackId = input.dataset.trackId;
+    const key = `${scopeId}::${trackId}`;
+    const pending = state.noteSaveTimers.get(key);
+    if (pending) {
+      clearTimeout(pending);
+      state.noteSaveTimers.delete(key);
+    }
+    input.value = input.dataset.savedValue ?? "";
+    input.blur();
+  }
+});
+
 /* Desktop drag-and-drop reorder inside custom playlists */
 els.trackList.addEventListener("dragstart", (e) => {
+  if (e.target.closest(".tr-notes, input, textarea")) {
+    e.preventDefault();
+    return;
+  }
   const row = e.target.closest(".track-row[draggable='true']");
   if (!row) return;
   state.dragTrackId = row.dataset.trackId;
@@ -2322,6 +2625,30 @@ els.confirmOkBtn.addEventListener("click", async () => {
   state.confirmAction = null;
   closeModal(els.confirmModal);
   if (fn) await fn();
+});
+
+els.noteModalInput?.addEventListener("input", () => {
+  updateNoteCharCount();
+  if (els.noteClearBtn) els.noteClearBtn.disabled = !els.noteModalInput.value.trim();
+});
+
+els.noteForm?.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const target = state.modalNoteTarget;
+  state.modalNoteTarget = null;
+  if (target) {
+    commitNote(target.scopeId, target.trackId, els.noteModalInput.value, { syncDom: true });
+  }
+  closeModal(els.noteModal);
+});
+
+els.noteClearBtn?.addEventListener("click", () => {
+  const target = state.modalNoteTarget;
+  state.modalNoteTarget = null;
+  if (target) {
+    commitNote(target.scopeId, target.trackId, "", { syncDom: true });
+  }
+  closeModal(els.noteModal);
 });
 
 window.addEventListener("keydown", (e) => {
