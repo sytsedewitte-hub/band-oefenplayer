@@ -141,6 +141,7 @@ export function getRequiredTrackPaths(track) {
   if (track.vocPath) paths.push(track.vocPath);
   if (track.lyricsPath) paths.push(track.lyricsPath);
   if (track.chordsPath) paths.push(track.chordsPath);
+  if (track.leadsheetPath) paths.push(track.leadsheetPath);
   return paths;
 }
 

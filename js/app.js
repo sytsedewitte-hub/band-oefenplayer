@@ -14,7 +14,7 @@ import {
   putBlob,
   saveAuthKey,
   saveSyncToken,
-} from "./offline-store.js";
+} from "./offline-store.js?v=13";
 import { DualStemEngine } from "./audio-engine.js";
 import { PdfStageViewer } from "./pdf-viewer.js";
 import {
@@ -46,8 +46,8 @@ import {
   setTranspose,
   sortTrackIds,
   updatePlaylist,
-} from "./user-state.js?v=12";
-import { pullRemoteState, pushRemoteState, validateSyncToken } from "./sync-store.js?v=12";
+} from "./user-state.js?v=13";
+import { pullRemoteState, pushRemoteState, validateSyncToken } from "./sync-store.js?v=13";
 
 const PLAYLIST_PATH = document.documentElement.dataset.playlist || "data/playlist.enc";
 const VAULT_PATH = "data/vault.json";
@@ -119,6 +119,7 @@ const els = {
   docTypeSwitch: $("doc-type-switch"),
   docLyricsBtn: $("doc-lyrics-btn"),
   docChordsBtn: $("doc-chords-btn"),
+  docLeadsheetBtn: $("doc-leadsheet-btn"),
   zoomOutBtn: $("zoom-out-btn"),
   zoomFitBtn: $("zoom-fit-btn"),
   zoomInBtn: $("zoom-in-btn"),
@@ -258,6 +259,8 @@ const state = {
   loadingTrackToken: 0,
   lastEngineState: null,
   batchBusy: false,
+  playlistRefreshInFlight: false,
+  lastPlaylistCheckAt: 0,
 
   syncToken: "",
   syncSha: null,
@@ -1103,6 +1106,7 @@ function trackRowHtml(track, index, section, totalInList) {
   if (track.isDemo) pills.push(`<span class="mini-pill is-demo">Kalibratie</span>`);
   if (track.lyricsPath) pills.push(`<span class="mini-pill">Tekst</span>`);
   if (track.chordsPath) pills.push(`<span class="mini-pill">Akkoorden</span>`);
+  if (track.leadsheetPath) pills.push(`<span class="mini-pill">Leadsheet</span>`);
 
   const checkCell = section.allowChecklist
     ? `<div class="tr-check"><button type="button" class="track-check-btn${
@@ -1393,19 +1397,28 @@ function updateTransposeUi(semi) {
 async function loadActivePdfForTrack(track, preferredKind) {
   const hasLyrics = Boolean(track.lyricsPath);
   const hasChords = Boolean(track.chordsPath);
-  els.docTypeSwitch.hidden = !(hasLyrics && hasChords);
+  const hasLeadsheet = Boolean(track.leadsheetPath);
+  const availableCount = Number(hasLyrics) + Number(hasChords) + Number(hasLeadsheet);
 
-  let kind = preferredKind;
-  if (kind === "chords" && !hasChords) kind = "lyrics";
-  if (kind === "lyrics" && !hasLyrics && hasChords) kind = "chords";
+  els.docTypeSwitch.hidden = availableCount < 2;
+  els.docLyricsBtn.hidden = !hasLyrics;
+  els.docChordsBtn.hidden = !hasChords;
+  if (els.docLeadsheetBtn) els.docLeadsheetBtn.hidden = !hasLeadsheet;
+
+  const availableOrder = ["lyrics", "leadsheet", "chords"].filter((k) =>
+    k === "lyrics" ? hasLyrics : k === "chords" ? hasChords : hasLeadsheet
+  );
+  const kind = availableOrder.includes(preferredKind) ? preferredKind : availableOrder[0] || "lyrics";
   state.activeDocKind = kind;
 
   els.docLyricsBtn.classList.toggle("is-active", kind === "lyrics");
   els.docChordsBtn.classList.toggle("is-active", kind === "chords");
+  if (els.docLeadsheetBtn) els.docLeadsheetBtn.classList.toggle("is-active", kind === "leadsheet");
 
-  const encPath = kind === "chords" ? track.chordsPath : track.lyricsPath;
+  const encPath =
+    kind === "leadsheet" ? track.leadsheetPath : kind === "chords" ? track.chordsPath : track.lyricsPath;
   if (!encPath) {
-    pdfViewer.clear("Geen lyrics- of akkoorden-PDF gekoppeld aan dit nummer.");
+    pdfViewer.clear("Geen lyrics-, akkoorden- of leadsheet-PDF gekoppeld aan dit nummer.");
     return;
   }
 
@@ -1825,6 +1838,7 @@ async function downloadIdsOffline(ids) {
 async function openUnlockedApp(cryptoKey, playlist) {
   state.cryptoKey = cryptoKey;
   state.playlist = playlist;
+  state.lastPlaylistCheckAt = Date.now();
   normalizePlaylist(playlist);
   state.userState = loadLocalUserState();
   state.syncToken = await loadSyncToken().catch(() => "");
@@ -1927,6 +1941,53 @@ async function lockVault() {
   els.vaultScreen.hidden = false;
 }
 
+const PLAYLIST_REFRESH_MIN_MS = 30_000;
+
+async function refreshPlaylistIfUpdated({ force = false } = {}) {
+  if (!state.cryptoKey || !navigator.onLine || state.playlistRefreshInFlight) return;
+  const now = Date.now();
+  if (!force && now - state.lastPlaylistCheckAt < PLAYLIST_REFRESH_MIN_MS) return;
+  state.playlistRefreshInFlight = true;
+  state.lastPlaylistCheckAt = now;
+
+  try {
+    const resp = await fetch(assetUrl(PLAYLIST_PATH), { cache: "no-store" });
+    if (!resp.ok) return;
+    const encPlaylist = await resp.arrayBuffer();
+    await putBlob(PLAYLIST_PATH, encPlaylist, String(encPlaylist.byteLength));
+    const nextPlaylist = await decryptJson(encPlaylist, state.cryptoKey);
+
+    const prevUpdatedAt = state.playlist?.updatedAt || "";
+    const nextUpdatedAt = nextPlaylist?.updatedAt || "";
+    if (prevUpdatedAt && nextUpdatedAt === prevUpdatedAt) return;
+
+    const prevActive = state.trackById.get(state.activeTrackId);
+    state.playlist = nextPlaylist;
+    normalizePlaylist(nextPlaylist);
+    await refreshBlobMeta();
+    renderLibrary();
+    renderTrackList();
+    renderNowPlaying();
+
+    const updatedActive = state.activeTrackId ? state.trackById.get(state.activeTrackId) : null;
+    if (
+      updatedActive &&
+      (!prevActive ||
+        updatedActive.contentHash !== prevActive.contentHash ||
+        updatedActive.lyricsPath !== prevActive.lyricsPath ||
+        updatedActive.chordsPath !== prevActive.chordsPath ||
+        updatedActive.leadsheetPath !== prevActive.leadsheetPath)
+    ) {
+      await loadActivePdfForTrack(updatedActive, state.activeDocKind);
+      setBanner("Oefenlijst en bladmuziek bijgewerkt.", 3000);
+    }
+  } catch (err) {
+    console.warn("Achtergrondcheck oefenlijst overgeslagen:", err);
+  } finally {
+    state.playlistRefreshInFlight = false;
+  }
+}
+
 async function bootstrap() {
   if (window.location.hash && window.location.hash.startsWith("#sync-token=")) {
     const raw = decodeURIComponent(window.location.hash.slice("#sync-token=".length)).trim();
@@ -1937,11 +1998,19 @@ async function bootstrap() {
   updateConnectionBadge();
   window.addEventListener("online", () => {
     updateConnectionBadge();
-    if (state.cryptoKey && (isPendingSync() || state.syncToken)) {
-      syncWithCloud({ silent: true });
+    if (state.cryptoKey) {
+      refreshPlaylistIfUpdated({ force: true });
+      if (isPendingSync() || state.syncToken) {
+        syncWithCloud({ silent: true });
+      }
     }
   });
   window.addEventListener("offline", updateConnectionBadge);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && state.cryptoKey) {
+      refreshPlaylistIfUpdated();
+    }
+  });
 
   if ("serviceWorker" in navigator && document.documentElement.dataset.noSw === undefined) {
     try {
@@ -2435,6 +2504,11 @@ els.docLyricsBtn.addEventListener("click", async () => {
 els.docChordsBtn.addEventListener("click", async () => {
   const track = state.trackById.get(state.activeTrackId);
   if (track) await loadActivePdfForTrack(track, "chords");
+});
+
+els.docLeadsheetBtn?.addEventListener("click", async () => {
+  const track = state.trackById.get(state.activeTrackId);
+  if (track) await loadActivePdfForTrack(track, "leadsheet");
 });
 
 els.zoomInBtn.addEventListener("click", () => pdfViewer.zoomIn());

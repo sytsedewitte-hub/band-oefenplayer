@@ -45,6 +45,8 @@ NOISE_WORDS = {
     "tekst",
     "sheet",
     "sheets",
+    "leadsheet",
+    "leadsheets",
     "leadvocals",
     "lead",
     "vocals",
@@ -138,10 +140,11 @@ def classify_kind(name: str, path_display: str) -> str:
         or "chords)" in low_name
         or "(akkoord" in low_name
         or "akkoorden)" in low_name
-        or "/sheets/" in low_path
         or " chords." in low_name
     ):
         return "chords"
+    if "leadsheet" in low_name or "/sheets/" in low_path:
+        return "leadsheet"
     return "lyrics"
 
 
@@ -206,18 +209,26 @@ def score_candidate(artist: str, title: str, entry: dict) -> tuple[float, dict] 
                 if f"{av} {tv}" in stem_norm:
                     score += 12.0
 
-    # Folder preference bonus: /02 - Lyrics Database
+    # Folder preference bonus: /02 - Lyrics Database for lyrics, /sheets for leadsheets
     low_pd = (path_display or ns_path).lower()
+    kind = classify_kind(check_name, path_display or ns_path)
     if "02 - lyrics database" in low_pd:
+        score += 8.0
+    elif "/sheets" in low_pd and kind == "leadsheet":
         score += 8.0
     elif "/lyrics" in low_pd or "/sheets" in low_pd:
         score += 4.0
 
-    kind = classify_kind(check_name, path_display or ns_path)
-    if "(lyrics" in check_name.lower():
+    low_name = check_name.lower()
+    if kind == "lyrics" and "(lyrics" in low_name:
+        score += 2.0
+    elif kind == "chords" and ("(chords" in low_name or "(akkoord" in low_name):
+        score += 2.0
+    elif kind == "leadsheet" and "leadsheet" in low_name:
         score += 2.0
 
     modified = entry.get("last_modified") or entry.get("modified_time") or ""
+    client_modified = entry.get("client_modified") or ""
     record = {
         "kind": kind,
         "score": round(score, 2),
@@ -228,6 +239,7 @@ def score_candidate(artist: str, title: str, entry: dict) -> tuple[float, dict] 
         "path": ns_path,
         "path_display": path_display,
         "last_modified": modified,
+        "client_modified": client_modified,
         "size": entry.get("size") or (entry.get("file") or {}).get("size"),
         "download_target": file_id or ns_path or path_display,
     }
@@ -249,15 +261,17 @@ def match_pdfs(artist: str, title: str, raw_candidates: Any) -> dict:
         seen_targets.add(key)
         scored.append(rec)
 
-    scored.sort(key=lambda r: (r["score"], r["last_modified"] or ""), reverse=True)
+    scored.sort(key=lambda r: (r["score"], r["client_modified"] or r["last_modified"] or "", r["last_modified"] or ""), reverse=True)
 
     lyrics_match = next((r for r in scored if r["kind"] == "lyrics"), None)
     chords_match = next((r for r in scored if r["kind"] == "chords"), None)
+    leadsheet_match = next((r for r in scored if r["kind"] == "leadsheet"), None)
 
     return {
         "query": {"artist": artist, "title": title},
         "lyrics": lyrics_match,
         "chords": chords_match,
+        "leadsheet": leadsheet_match,
         "all_matches": scored[:10],
     }
 

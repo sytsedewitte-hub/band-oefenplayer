@@ -1,4 +1,4 @@
-const CACHE_NAME = "band-oefenplayer-shell-v12";
+const CACHE_NAME = "band-oefenplayer-shell-v13";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -62,10 +62,10 @@ self.addEventListener("fetch", (event) => {
   if (url.pathname.includes("/preview/")) return;
 
   // Encrypted media and PDFs are handled explicitly via IndexedDB in offline-store.js,
-  // with network fallback when online.
+  // with fresh network fallback (bypassing HTTP max-age cache) when online.
   if (url.pathname.includes("/data/tracks/") || url.pathname.includes("/data/pdfs/") || url.pathname.includes("/data/covers/")) {
     event.respondWith(
-      caches.match(req).then((hit) => hit || fetch(req))
+      caches.match(req).then((hit) => hit || fetch(req, { cache: "no-store" }))
     );
     return;
   }

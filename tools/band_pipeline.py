@@ -817,6 +817,8 @@ def cmd_init_demo(args: argparse.Namespace) -> None:
                     "lyricsName": "Systeemtest - Kalibratie (lyrics).pdf",
                     "chordsPath": None,
                     "chordsName": None,
+                    "leadsheetPath": None,
+                    "leadsheetName": None,
                     "driveBackingId": None,
                     "driveVocalsId": None,
                     "modelUsed": "synth-calibration",
@@ -838,6 +840,7 @@ def process_single_track(
     title_override: str | None = None,
     lyrics_pdf: str | None = None,
     chords_pdf: str | None = None,
+    leadsheet_pdf: str | None = None,
     model_filename: str = DEFAULT_MODEL,
     mdx_overlap: float = 0.15,
     skip_drive: bool = False,
@@ -934,6 +937,18 @@ def process_single_track(
             chords_rel = f"data/pdfs/{track_id}_chords.enc"
             chords_name = cp.name
 
+        leadsheet_rel = None
+        leadsheet_name = None
+        if leadsheet_pdf:
+            lsp = Path(leadsheet_pdf)
+            ls_bytes = lsp.read_bytes()
+            hash_parts.append(ls_bytes)
+            ls_enc = repo_dir / "data" / "pdfs" / f"{track_id}_leadsheet.enc"
+            ls_enc.parent.mkdir(parents=True, exist_ok=True)
+            ls_enc.write_bytes(encrypt_bytes(ls_bytes, key))
+            leadsheet_rel = f"data/pdfs/{track_id}_leadsheet.enc"
+            leadsheet_name = lsp.name
+
         content_hash = hashlib.sha256(b"".join(hash_parts)).hexdigest()[:16]
 
         # 4. Fetch & encrypt album cover art automatically
@@ -971,6 +986,8 @@ def process_single_track(
             "lyricsName": lyrics_name,
             "chordsPath": chords_rel,
             "chordsName": chords_name,
+            "leadsheetPath": leadsheet_rel,
+            "leadsheetName": leadsheet_name,
             "coverPath": cover_rel,
             "coverHash": cover_hash,
             "driveBackingId": drive_backing_id,
@@ -1016,6 +1033,7 @@ def cmd_add(args: argparse.Namespace) -> None:
         title_override=args.title,
         lyrics_pdf=args.lyrics_pdf,
         chords_pdf=args.chords_pdf,
+        leadsheet_pdf=args.leadsheet_pdf,
         model_filename=model_filename,
         mdx_overlap=args.mdx_overlap,
         skip_drive=args.skip_drive,
@@ -1084,6 +1102,7 @@ def cmd_batch(args: argparse.Namespace) -> None:
                 title_override=title or None,
                 lyrics_pdf=item.get("lyrics_pdf"),
                 chords_pdf=item.get("chords_pdf"),
+                leadsheet_pdf=item.get("leadsheet_pdf"),
                 model_filename=model_filename,
                 mdx_overlap=args.mdx_overlap,
                 skip_drive=args.skip_drive,
@@ -1121,7 +1140,7 @@ def cmd_remove(args: argparse.Namespace) -> None:
     kept = []
     for t in playlist.get("tracks", []):
         if t.get("id") == args.id:
-            for p_field in ("instPath", "vocPath", "lyricsPath", "chordsPath", "coverPath"):
+            for p_field in ("instPath", "vocPath", "lyricsPath", "chordsPath", "leadsheetPath", "coverPath"):
                 rel = t.get(p_field)
                 if rel:
                     target = repo_dir / rel
@@ -1134,6 +1153,127 @@ def cmd_remove(args: argparse.Namespace) -> None:
         sl["trackIds"] = [tid for tid in sl.get("trackIds", []) if tid != args.id]
     save_playlist(repo_dir, key, playlist)
     print(f"Removed {before - len(kept)} track(s); {len(kept)} remaining.")
+
+
+def cmd_refresh_pdfs(args: argparse.Namespace) -> None:
+    repo_dir = Path(args.repo).resolve()
+    key, _ = load_encryption_key_from_config(args.config)
+    playlist = load_playlist(repo_dir, key)
+    manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
+    if isinstance(manifest, dict):
+        manifest = [{"id": k, **v} for k, v in manifest.items()]
+
+    by_id = {t.get("id"): t for t in playlist.get("tracks", []) if t.get("id")}
+    updated_summary: list[dict[str, Any]] = []
+
+    for item in manifest:
+        tid = item.get("id")
+        t = by_id.get(tid)
+        if not t or t.get("isDemo"):
+            print(f"Skip unknown/demo track: {tid}", flush=True)
+            continue
+
+        inst_raw = decrypt_bytes((repo_dir / t["instPath"]).read_bytes(), key)
+        voc_raw = decrypt_bytes((repo_dir / t["vocPath"]).read_bytes(), key)
+        hash_parts = [inst_raw, voc_raw]
+
+        changed_fields: list[str] = []
+        pdf_sources = dict(t.get("pdfSources") or {})
+        incoming_sources = item.get("pdf_sources") or {}
+
+        for kind in ("lyrics", "chords", "leadsheet"):
+            path_field = f"{kind}Path"
+            name_field = f"{kind}Name"
+            src_pdf = item.get(f"{kind}_pdf")
+            clear_flag = bool(item.get(f"clear_{kind}"))
+            enc_rel = f"data/pdfs/{tid}_{kind}.enc"
+            enc_abs = repo_dir / enc_rel
+
+            if src_pdf:
+                new_bytes = Path(src_pdf).read_bytes()
+                new_name = item.get(f"{kind}_name") or Path(src_pdf).name
+                old_bytes = None
+                if t.get(path_field) and (repo_dir / t[path_field]).exists():
+                    try:
+                        old_bytes = decrypt_bytes((repo_dir / t[path_field]).read_bytes(), key)
+                    except Exception:
+                        old_bytes = None
+
+                if old_bytes != new_bytes or t.get(path_field) != enc_rel:
+                    enc_abs.parent.mkdir(parents=True, exist_ok=True)
+                    enc_abs.write_bytes(encrypt_bytes(new_bytes, key))
+                    changed_fields.append(kind)
+                elif t.get(name_field) != new_name:
+                    changed_fields.append(f"{kind}_name")
+
+                t[path_field] = enc_rel
+                t[name_field] = new_name
+                hash_parts.append(new_bytes)
+
+                src_meta = dict(incoming_sources.get(kind) or pdf_sources.get(kind) or {})
+                src_meta["sha256"] = hashlib.sha256(new_bytes).hexdigest()[:16]
+                src_meta.setdefault("name", new_name)
+                if src_meta != pdf_sources.get(kind):
+                    pdf_sources[kind] = src_meta
+                    if kind not in changed_fields:
+                        changed_fields.append(f"{kind}_meta")
+            elif clear_flag:
+                old_rel = t.get(path_field)
+                if old_rel:
+                    old_abs = repo_dir / old_rel
+                    if old_abs.exists():
+                        old_abs.unlink()
+                    changed_fields.append(f"clear_{kind}")
+                t[path_field] = None
+                t[name_field] = None
+                if kind in pdf_sources:
+                    del pdf_sources[kind]
+            else:
+                existing_rel = t.get(path_field)
+                if existing_rel and (repo_dir / existing_rel).exists():
+                    existing_bytes = decrypt_bytes((repo_dir / existing_rel).read_bytes(), key)
+                    hash_parts.append(existing_bytes)
+                    if kind in incoming_sources and incoming_sources[kind]:
+                        merged_meta = dict(incoming_sources[kind])
+                        merged_meta.setdefault("sha256", hashlib.sha256(existing_bytes).hexdigest()[:16])
+                        if merged_meta != pdf_sources.get(kind):
+                            pdf_sources[kind] = merged_meta
+                            changed_fields.append(f"{kind}_meta")
+
+        if pdf_sources:
+            t["pdfSources"] = pdf_sources
+        elif "pdfSources" in t:
+            del t["pdfSources"]
+
+        new_content_hash = hashlib.sha256(b"".join(hash_parts)).hexdigest()[:16]
+        if t.get("contentHash") != new_content_hash:
+            t["contentHash"] = new_content_hash
+            changed_fields.append("contentHash")
+
+        if changed_fields:
+            updated_summary.append({
+                "id": tid,
+                "artist": t.get("artist"),
+                "title": t.get("title"),
+                "changed": changed_fields,
+                "lyricsName": t.get("lyricsName"),
+                "chordsName": t.get("chordsName"),
+                "leadsheetName": t.get("leadsheetName"),
+                "contentHash": t.get("contentHash"),
+            })
+
+    if updated_summary:
+        save_playlist(repo_dir, key, playlist)
+        if args.push:
+            safety_check_git(repo_dir)
+            run_cmd(["git", "add", "data/"], cwd=repo_dir)
+            run_cmd(
+                ["git", "commit", "-m", f"Sync PDFs for {len(updated_summary)} track(s)"],
+                cwd=repo_dir,
+            )
+            run_cmd(["git", "push", "origin", "main"], cwd=repo_dir)
+
+    print(json.dumps({"updatedCount": len(updated_summary), "updated": updated_summary}, indent=2, ensure_ascii=False))
 
 
 def cmd_reorder(args: argparse.Namespace) -> None:
@@ -1276,6 +1416,7 @@ def main() -> None:
     p_add.add_argument("--title", default=None)
     p_add.add_argument("--lyrics-pdf", default=None)
     p_add.add_argument("--chords-pdf", default=None)
+    p_add.add_argument("--leadsheet-pdf", default=None)
     p_add.add_argument("--setlist", default=None, help="Optional setlist name to assign this track to")
     p_add.add_argument("--setlist-desc", default=None)
     p_add.add_argument("--setlist-date", default=None)
@@ -1288,7 +1429,7 @@ def main() -> None:
     p_batch = sub.add_parser("batch", help="Batch-process a JSON manifest reusing one loaded ONNX Separator")
     p_batch.add_argument("--repo", required=True)
     p_batch.add_argument("--config", required=True)
-    p_batch.add_argument("--manifest", required=True, help="JSON array of {source, artist, title, lyrics_pdf, chords_pdf}")
+    p_batch.add_argument("--manifest", required=True, help="JSON array of {source, artist, title, lyrics_pdf, chords_pdf, leadsheet_pdf}")
     p_batch.add_argument("--setlist", default=None)
     p_batch.add_argument("--setlist-desc", default=None)
     p_batch.add_argument("--setlist-date", default=None)
@@ -1298,6 +1439,12 @@ def main() -> None:
     p_batch.add_argument("--skip-existing", action="store_true")
     p_batch.add_argument("--skip-drive", action="store_true")
     p_batch.add_argument("--push", action="store_true")
+
+    p_rp = sub.add_parser("refresh-pdfs", help="Update encrypted lyrics/chords/leadsheet PDFs without re-separating audio")
+    p_rp.add_argument("--repo", required=True)
+    p_rp.add_argument("--config", required=True)
+    p_rp.add_argument("--manifest", required=True, help="JSON manifest of track PDF updates")
+    p_rp.add_argument("--push", action="store_true")
 
     p_list = sub.add_parser("list", help="Decrypt and print current playlist")
     p_list.add_argument("--repo", required=True)
@@ -1349,6 +1496,8 @@ def main() -> None:
         cmd_add(args)
     elif args.cmd == "batch":
         cmd_batch(args)
+    elif args.cmd == "refresh-pdfs":
+        cmd_refresh_pdfs(args)
     elif args.cmd == "list":
         cmd_list(args)
     elif args.cmd == "remove":
